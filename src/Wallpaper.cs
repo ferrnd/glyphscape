@@ -17,11 +17,12 @@ namespace Glyphscape
         readonly WndProc proc;
         readonly Random rng = new Random(Guid.NewGuid().GetHashCode());
         readonly Sensors sensors = new Sensors();
-        readonly uint[] lit = new uint[8]; // palette brightened by the music, rebuilt per frame
+        readonly uint[] lit = new uint[16]; // palette brightened by the music, rebuilt per frame
+        readonly Signals frame = new Signals();
         double stepBudget, lastLevel;
         bool reactive;
         IntPtr hwnd, memDc, bitmap, oldBitmap, font, oldFont;
-        int width, height, cellH;
+        int width, height, cellW, cellH;
         Grid grid;
         char[] line;
         double time;
@@ -91,8 +92,9 @@ namespace Glyphscape
 
             SIZE cell;
             GetTextExtentPoint32(memDc, "M", 1, out cell);
+            cellW = Math.Max(1, cell.cx);
             cellH = Math.Max(1, cell.cy);
-            grid = new Grid(width / Math.Max(1, cell.cx) + 1, height / cellH + 1);
+            grid = new Grid(width / cellW + 1, height / cellH + 1);
             line = new char[grid.W];
             Effects[current].Reset(grid, rng);
 
@@ -163,12 +165,14 @@ namespace Glyphscape
         {
             if (grid == null || DesktopHidden()) return; // nobody can see it: spend nothing
 
-            Signals s = Signals.Neutral;
+            Signals s = frame;
             if (reactive)
             {
                 sensors.Sample();
-                s = sensors.Current;
+                s.CopyReactive(sensors.Current);
             }
+            else s.CopyReactive(Signals.Neutral);
+            ReadMouse(s);
 
             // CPU load sets how many simulation steps happen per frame (some frames get none).
             stepBudget = Math.Min(stepBudget + s.Speed, 3);
@@ -190,14 +194,34 @@ namespace Glyphscape
             lastLevel = s.Level;
         }
 
-        // Blends every colour toward the brightest one as the music gets louder.
+        bool wasDown;
+
+        // Cursor position in cells, and whether it is on the bare desktop rather than over a window.
+        void ReadMouse(Signals s)
+        {
+            POINT p;
+            GetCursorPos(out p);
+            string cls = ClassOf(WindowFromPoint(p));
+            s.MouseOver = cls == "SysListView32" || cls == "SHELLDLL_DefView" || cls == "WorkerW"
+                || cls == "Progman" || cls == ClassName;
+            bool down = (GetAsyncKeyState(0x01) & 0x8000) != 0;
+            s.Click = s.MouseOver && down && !wasDown;
+            wasDown = down;
+            ScreenToClient(hwnd, ref p);
+            s.MouseX = (double)p.X / cellW;
+            s.MouseY = (double)p.Y / cellH;
+        }
+
+        // Blends the effect's ramp (entries 0..7) toward its brightest entry as the music gets louder.
+        // Extra entries (8+, e.g. creatures) keep their own colours.
         void Brighten(uint[] palette, double level)
         {
             double k = Math.Min(1, level) * 0.6;
-            uint top = palette[palette.Length - 1];
+            uint top = palette[7];
             for (int i = 0; i < palette.Length; i++)
             {
                 uint c = palette[i];
+                if (i > 7) { lit[i] = c; continue; }
                 int r = (int)(c & 0xFF), g = (int)((c >> 8) & 0xFF), b = (int)((c >> 16) & 0xFF);
                 r += (int)(((int)(top & 0xFF) - r) * k);
                 g += (int)(((int)((top >> 8) & 0xFF) - g) * k);
@@ -227,13 +251,14 @@ namespace Glyphscape
             PatBlt(memDc, 0, 0, width, height, BLACKNESS);
             Brighten(Effects[current].Palette, level);
             uint[] palette = lit;
+            int colorCount = Effects[current].Palette.Length;
             int w = grid.W, h = grid.H;
             char[] chars = grid.Chars;
             byte[] colors = grid.Color;
 
             fixed (char* p = line)
             {
-                for (int c = 1; c < palette.Length; c++)
+                for (int c = 1; c < colorCount; c++)
                 {
                     SetTextColor(memDc, palette[c]);
                     for (int y = 0; y < h; y++)

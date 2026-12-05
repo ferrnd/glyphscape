@@ -11,7 +11,19 @@ namespace Glyphscape
         public double Level;       // smoothed audio level 0..1, drives brightness
         public bool Beat;          // true for one frame when the music hits
 
+        public bool MouseOver;     // cursor is on the bare desktop (not over a window)
+        public double MouseX, MouseY; // cursor position in grid cells
+        public bool Click;         // true for one frame when the desktop is clicked
+
         public static readonly Signals Neutral = new Signals();
+
+        public void CopyReactive(Signals from)
+        {
+            Speed = from.Speed;
+            Ram = from.Ram;
+            Level = from.Level;
+            Beat = from.Beat;
+        }
     }
 
     // Cheap system sampling: GetSystemTimes for CPU, GlobalMemoryStatusEx for RAM and the

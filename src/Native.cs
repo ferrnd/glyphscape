@@ -132,6 +132,9 @@ namespace Glyphscape
         [DllImport("user32")] public static extern IntPtr GetDC(IntPtr hWnd);
         [DllImport("user32")] public static extern int ReleaseDC(IntPtr hWnd, IntPtr dc);
         [DllImport("user32")] public static extern bool SetProcessDPIAware();
+        [DllImport("user32")] public static extern IntPtr WindowFromPoint(POINT p);
+        [DllImport("user32")] public static extern bool ScreenToClient(IntPtr hWnd, ref POINT p);
+        [DllImport("user32")] public static extern short GetAsyncKeyState(int key);
         [DllImport("user32", CharSet = CharSet.Unicode)]
         public static extern bool SystemParametersInfo(uint action, uint param, StringBuilder value, uint winIni);
 
