@@ -14,6 +14,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <commdlg.h>
+#include <commctrl.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,7 +49,8 @@ static const WCHAR *MOUSES[] = { L"Off", L"Wind", L"Wake", L"Repel" };
 #define COUNT(a) (int)(sizeof(a) / sizeof(*a))
 
 enum { FRAME_MS = 83, CURSOR_MS = 33, STRIP = 3, COL_STRIP = 8, MAX_TRAIL = 400 };
-enum { CMD_QUIT = 1, CMD_ON, CMD_CHOOSE, CMD_GLOW, CMD_COLS = 100, CMD_SET = 200, CMD_MOTION = 300, CMD_MOUSE = 400 };
+enum { CMD_QUIT = 1, CMD_ON, CMD_OPEN };
+enum { ID_LIST = 10, ID_ADD, ID_REMOVE, ID_ON, ID_COLS, ID_SET, ID_GLOW, ID_MOTION, ID_MOUSE, ID_STARTUP };
 
 /* Settings live in HKCU\Software\Glyphscape. */
 static const WCHAR KEY[] = L"Software\\Glyphscape";
@@ -66,7 +68,7 @@ static void set_int(const WCHAR *name, int v) { RegSetKeyValueW(HKEY_CURRENT_USE
 /* ---- state ------------------------------------------------------------------------------ */
 
 static HINSTANCE inst;
-static HWND tray, wall;
+static HWND tray, wall, main_w;
 static NOTIFYICONDATAW nid;
 static UINT taskbar_created;
 
@@ -126,28 +128,35 @@ static void coverage(double *cov, int n)
    to the image's own range, picks the character. Colours are faithful: a cell is seen as the mix
    of glyph and background weighted by the glyph's coverage, so both are solved for that mix to
    equal the original pixel (glyph a lighter shade, background a darker one). */
-static int convert(const double *cov, int n)
+static HBITMAP shrink(const WCHAR *path, int w, int h, double aspect, HDC dc, DWORD **px)
 {
     void *img = NULL, *g = NULL;
     UINT iw, ih;
-    if (!image[0] || GdipLoadImageFromFile(image, &img)) return 0;
+    if (!path[0] || GdipLoadImageFromFile(path, &img)) return NULL;
     GdipGetImageWidth(img, &iw);
     GdipGetImageHeight(img, &ih);
-    double sa = (double)(cols * cw) / (rows * ch), sx = 0, sy = 0, sw = iw, sh = ih;
-    if ((double)iw / ih > sa) { sw = ih * sa; sx = (iw - sw) / 2; } else { sh = iw / sa; sy = (ih - sh) / 2; }
-
-    BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), cols, -rows, 1, 32 } };
-    DWORD *px;
-    HDC dc = CreateCompatibleDC(NULL);
-    HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&px, NULL, 0);
-    SelectObject(dc, bmp);
+    double sx = 0, sy = 0, sw = iw, sh = ih;
+    if ((double)iw / ih > aspect) { sw = ih * aspect; sx = (iw - sw) / 2; } else { sh = iw / aspect; sy = (ih - sh) / 2; }
+    BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), w, -h, 1, 32 } };
+    HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)px, NULL, 0);
+    HGDIOBJ old = SelectObject(dc, bmp);
     GdipCreateFromHDC(dc, &g);
     GdipSetInterpolationMode(g, 7);  /* high quality bicubic: averages properly when shrinking */
     GdipSetPixelOffsetMode(g, 4);
-    GdipDrawImageRectRect(g, img, 0, 0, cols, rows, sx, sy, sw, sh, 2, NULL, NULL, NULL);
+    GdipDrawImageRectRect(g, img, 0, 0, w, h, sx, sy, sw, sh, 2, NULL, NULL, NULL);
     GdipDeleteGraphics(g);
     GdipDisposeImage(img);
     GdiFlush();
+    SelectObject(dc, old);
+    return bmp;
+}
+
+static int convert(const double *cov, int n)
+{
+    DWORD *px;
+    HDC dc = CreateCompatibleDC(NULL);
+    HBITMAP bmp = shrink(image, cols, rows, (double)(cols * cw) / (rows * ch), dc, &px);
+    if (!bmp) { DeleteDC(dc); return 0; }
 
     int total = cols * rows, hist[256] = { 0 }, lo = 0, hi = 255, acc = 0;
     for (int i = 0; i < total; i++) {
@@ -219,7 +228,7 @@ static void draw(void)
         for (int i = 0; i < cols * rows; i++)
             if (glow || chars[i] != ' ') draw_cell(mem, i, chars[i]);
     } else {
-        static const WCHAR hint[] = L"Glyphscape: choose an image from the tray icon";
+        static const WCHAR hint[] = L"Glyphscape: add an image in the Glyphscape window";
         free(chars);
         chars = NULL;
         SetTextColor(mem, 0xAAAAAA);
@@ -558,71 +567,266 @@ static void attach(void)
     SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);  /* drop decoder memory */
 }
 
-/* ---- tray ------------------------------------------------------------------------------- */
+/* ---- library: copies of the user's images in %APPDATA%\Glyphscape\Library --------------- */
 
-static void submenu(HMENU menu, const WCHAR *title, const WCHAR **names, int n, int base, int checked)
+static WCHAR lib[MAX_PATH];
+static int dpi = 96, filling;
+static HFONT ui_font;
+static const WCHAR RUN[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+static int S(int v) { return MulDiv(v, dpi, 96); }
+static void lib_path(WCHAR *out, const WCHAR *name) { wsprintfW(out, L"%s\\%s", lib, name); }
+static void save_image(void) { RegSetKeyValueW(HKEY_CURRENT_USER, KEY, L"Image", REG_SZ, image, (lstrlenW(image) + 1) * sizeof(WCHAR)); }
+
+/* Copies src into the library under its own name (numbered if taken); dst gets the copy. */
+static int store(const WCHAR *src, WCHAR *dst)
 {
-    HMENU sub = CreatePopupMenu();
-    for (int i = 0; i < n; i++) AppendMenuW(sub, i == checked ? MF_CHECKED : 0, base + i, names[i]);
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)sub, title);
+    const WCHAR *name = wcsrchr(src, L'\\');
+    name = name ? name + 1 : src;
+    lib_path(dst, name);
+    for (int n = 2; !CopyFileW(src, dst, TRUE); n++) {
+        if (GetLastError() != ERROR_FILE_EXISTS || n > 999) return 0;
+        wsprintfW(dst, L"%s\\%d-%s", lib, n, name);
+    }
+    return 1;
 }
 
-static void choose_image(void)
+static void use_image(const WCHAR *path)
 {
-    WCHAR path[MAX_PATH] = L"";
-    OPENFILENAMEW ofn = { sizeof ofn };
-    ofn.hwndOwner = tray;
-    ofn.lpstrFilter = L"Images\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff\0All files\0*.*\0";
-    ofn.lpstrFile = path;
-    ofn.nMaxFile = MAX_PATH;
-    ofn.lpstrTitle = L"Choose an image for Glyphscape";
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
-    if (!GetOpenFileNameW(&ofn)) return;
     lstrcpyW(image, path);
-    RegSetKeyValueW(HKEY_CURRENT_USER, KEY, L"Image", REG_SZ, image, (lstrlenW(image) + 1) * sizeof(WCHAR));
+    save_image();
     set_int(L"Wallpaper", on = 1);
+    if (main_w) CheckDlgButton(main_w, ID_ON, on);
     attach();
 }
 
+static HBITMAP thumbnail(const WCHAR *path, int w, int h)
+{
+    DWORD *px;
+    HDC dc = CreateCompatibleDC(NULL);
+    HBITMAP bmp = shrink(path, w, h, (double)w / h, dc, &px);
+    DeleteDC(dc);
+    return bmp;
+}
+
+/* shortcut: thumbnails are decoded each time the window opens; cache them if libraries get big. */
+static void fill_library(void)
+{
+    HWND list = GetDlgItem(main_w, ID_LIST);
+    int tw = S(128), th = S(80);
+    HIMAGELIST il = ImageList_Create(tw, th, ILC_COLOR32, 8, 8), old;
+    filling = 1;
+    ListView_DeleteAllItems(list);
+    if ((old = ListView_SetImageList(list, il, LVSIL_NORMAL))) ImageList_Destroy(old);
+    WCHAR path[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    lib_path(path, L"*");
+    HANDLE f = FindFirstFileW(path, &fd);
+    if (f != INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            lib_path(path, fd.cFileName);
+            HBITMAP bmp = thumbnail(path, tw, th);
+            if (!bmp) continue;  /* not an image */
+            LVITEMW it = { LVIF_TEXT | LVIF_IMAGE, INT_MAX };
+            it.pszText = fd.cFileName;
+            it.iImage = ImageList_Add(il, bmp, NULL);
+            DeleteObject(bmp);
+            int n = ListView_InsertItem(list, &it);
+            if (!lstrcmpiW(path, image)) {
+                ListView_SetItemState(list, n, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+                ListView_EnsureVisible(list, n, FALSE);
+            }
+        } while (FindNextFileW(f, &fd));
+        FindClose(f);
+    }
+    filling = 0;
+}
+
+static void selected_path(WCHAR *path, int item)
+{
+    WCHAR name[MAX_PATH];
+    ListView_GetItemText(GetDlgItem(main_w, ID_LIST), item, 0, name, MAX_PATH);
+    lib_path(path, name);
+}
+
+static void add_image(void)
+{
+    WCHAR src[MAX_PATH] = L"", dst[MAX_PATH];
+    OPENFILENAMEW ofn = { sizeof ofn };
+    ofn.hwndOwner = main_w;
+    ofn.lpstrFilter = L"Images\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff\0All files\0*.*\0";
+    ofn.lpstrFile = src;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = L"Add an image to Glyphscape";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&ofn)) return;
+    if (!store(src, dst)) { MessageBoxW(main_w, L"Could not copy the image into the library.", L"Glyphscape", MB_ICONERROR); return; }
+    use_image(dst);
+    fill_library();
+}
+
+static void remove_image(void)
+{
+    int item = ListView_GetNextItem(GetDlgItem(main_w, ID_LIST), -1, LVNI_SELECTED);
+    WCHAR path[MAX_PATH];
+    if (item < 0) return;
+    selected_path(path, item);
+    if (MessageBoxW(main_w, L"Remove this wallpaper from your library?\nThe original image is not touched.",
+                    L"Glyphscape", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    DeleteFileW(path);
+    if (!lstrcmpiW(path, image)) { image[0] = 0; save_image(); attach(); }
+    fill_library();
+}
+
+static int autostart(void) { return !RegGetValueW(HKEY_CURRENT_USER, RUN, L"Glyphscape", RRF_RT_REG_SZ, NULL, NULL, NULL); }
+static void set_autostart(int yes)
+{
+    WCHAR exe[MAX_PATH], cmd[MAX_PATH + 16];
+    if (!yes) { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, L"Glyphscape"); return; }
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    wsprintfW(cmd, L"\"%s\" /tray", exe);
+    RegSetKeyValueW(HKEY_CURRENT_USER, RUN, L"Glyphscape", REG_SZ, cmd, (lstrlenW(cmd) + 1) * sizeof(WCHAR));
+}
+
+/* ---- main window ------------------------------------------------------------------------ */
+
+static HWND ctl(const WCHAR *cls, const WCHAR *text, DWORD style, int x, int y, int w, int h, int id)
+{
+    return CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, S(x), S(y), S(w), S(h), main_w, (HMENU)(INT_PTR)id, inst, NULL);
+}
+static void check(const WCHAR *text, int y, int id, int on_) { ctl(L"BUTTON", text, BS_AUTOCHECKBOX | WS_TABSTOP, 476, y, 228, 22, id); CheckDlgButton(main_w, id, on_); }
+static void combo(const WCHAR *label, int y, int id, const WCHAR **names, int n, int sel)
+{
+    ctl(L"STATIC", label, 0, 476, y, 228, 18, 0);
+    HWND c = ctl(L"COMBOBOX", NULL, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, 476, y + 18, 228, 200, id);
+    for (int i = 0; i < n; i++) SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)names[i]);
+    SendMessageW(c, CB_SETCURSEL, sel, 0);
+}
+static BOOL CALLBACK set_font(HWND h, LPARAM f) { SendMessageW(h, WM_SETFONT, f, TRUE); return TRUE; }
+
+static void build_window(void)
+{
+    WCHAR labels[COUNT(COLUMNS)][16];
+    const WCHAR *col_names[COUNT(COLUMNS)];
+    for (int i = 0; i < COUNT(COLUMNS); i++) { wsprintfW(labels[i], L"%d columns", COLUMNS[i]); col_names[i] = labels[i]; }
+
+    ctl(L"STATIC", L"Your wallpapers: click one to use it", 0, 16, 14, 440, 18, 0);
+    HWND list = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, NULL, WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_ICON
+                                | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE, S(16), S(36), S(440), S(352),
+                                main_w, (HMENU)ID_LIST, inst, NULL);
+    ListView_SetExtendedListViewStyle(list, LVS_EX_DOUBLEBUFFER);
+    ListView_SetIconSpacing(list, S(144), S(118));
+    ctl(L"BUTTON", L"Add image...", WS_TABSTOP, 16, 398, 110, 28, ID_ADD);
+    ctl(L"BUTTON", L"Remove", WS_TABSTOP, 134, 398, 90, 28, ID_REMOVE);
+
+    check(L"Show ASCII wallpaper", 34, ID_ON, on);
+    combo(L"Columns", 66, ID_COLS, col_names, COUNT(COLUMNS), columns);
+    combo(L"Characters", 116, ID_SET, SET_NAMES, COUNT(SET_NAMES), charset);
+    check(L"Glow behind characters", 166, ID_GLOW, glow);
+    combo(L"Motion", 196, ID_MOTION, MOTIONS, COUNT(MOTIONS), motion);
+    combo(L"Cursor effect", 246, ID_MOUSE, MOUSES, COUNT(MOUSES), mouse);
+    check(L"Start with Windows", 304, ID_STARTUP, autostart());
+    ctl(L"STATIC", L"Closing this window keeps the wallpaper running. Open it again from the tray icon.",
+        0, 476, 346, 228, 44, 0);
+
+    NONCLIENTMETRICSW ncm = { sizeof ncm };
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0);
+    ui_font = CreateFontIndirectW(&ncm.lfMessageFont);
+    EnumChildWindows(main_w, set_font, (LPARAM)ui_font);
+}
+
+static void on_command(int id, int code)
+{
+    int sel = (int)SendMessageW(GetDlgItem(main_w, id), CB_GETCURSEL, 0, 0), checked = IsDlgButtonChecked(main_w, id) == BST_CHECKED;
+    if (code == BN_CLICKED) switch (id) {
+        case ID_ADD: add_image(); break;
+        case ID_REMOVE: remove_image(); break;
+        case ID_ON: set_int(L"Wallpaper", on = checked); attach(); break;
+        case ID_GLOW: set_int(L"Glow", glow = checked); attach(); break;
+        case ID_STARTUP: set_autostart(checked); break;
+    }
+    if (code == CBN_SELCHANGE) switch (id) {
+        case ID_COLS: set_int(L"ColumnsIndex", columns = sel); attach(); break;
+        case ID_SET: set_int(L"CharSet", charset = sel); attach(); break;
+        case ID_MOTION: set_int(L"Motion", motion = sel); start_motion(); break;
+        case ID_MOUSE: set_int(L"Mouse", mouse = sel); start_motion(); break;
+    }
+}
+
+static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
+{
+    switch (msg) {
+    case WM_CREATE: main_w = h; build_window(); return 0;
+    case WM_COMMAND: on_command(LOWORD(w), HIWORD(w)); return 0;
+    case WM_NOTIFY: {
+        NMLISTVIEW *n = (NMLISTVIEW *)l;
+        WCHAR path[MAX_PATH];
+        if (n->hdr.idFrom == ID_LIST && n->hdr.code == LVN_ITEMCHANGED && !filling
+            && n->uNewState & LVIS_SELECTED && !(n->uOldState & LVIS_SELECTED)) {
+            selected_path(path, n->iItem);
+            if (lstrcmpiW(path, image)) use_image(path);
+        }
+        return 0;
+    }
+    case WM_CLOSE: DestroyWindow(h); return 0;  /* closing frees the window; the wallpaper keeps going */
+    case WM_DESTROY:
+        main_w = NULL;
+        DeleteObject(ui_font);
+        SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+        return 0;
+    }
+    return DefWindowProcW(h, msg, w, l);
+}
+
+static void open_window(void)
+{
+    if (!main_w) {
+        HDC s = GetDC(NULL);
+        dpi = GetDeviceCaps(s, LOGPIXELSX);
+        ReleaseDC(NULL, s);
+        DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        RECT r = { 0, 0, S(720), S(440) };
+        AdjustWindowRect(&r, style, FALSE);
+        CreateWindowExW(0, L"GlyphscapeMain", L"Glyphscape", style, CW_USEDEFAULT, CW_USEDEFAULT,
+                        r.right - r.left, r.bottom - r.top, NULL, NULL, inst, NULL);
+        if (!main_w) return;
+        ShowWindow(main_w, SW_SHOW);
+        UpdateWindow(main_w);
+        fill_library();
+    }
+    ShowWindow(main_w, SW_RESTORE);
+    SetForegroundWindow(main_w);
+}
+
+/* ---- tray ------------------------------------------------------------------------------- */
+
 static void show_menu(void)
 {
-    WCHAR labels[COUNT(COLUMNS)][8];
-    const WCHAR *cols_names[COUNT(COLUMNS)];
-    int cols_checked = columns;
-    for (int i = 0; i < COUNT(COLUMNS); i++) { wsprintfW(labels[i], L"%d", COLUMNS[i]); cols_names[i] = labels[i]; }
-
     HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_DEFAULT, CMD_OPEN, L"Open Glyphscape");
     AppendMenuW(m, on ? MF_CHECKED : 0, CMD_ON, L"ASCII wallpaper");
-    AppendMenuW(m, 0, CMD_CHOOSE, L"Choose image...");
-    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    submenu(m, L"Columns", cols_names, COUNT(COLUMNS), CMD_COLS, cols_checked);
-    submenu(m, L"Characters", SET_NAMES, COUNT(SET_NAMES), CMD_SET, charset);
-    AppendMenuW(m, glow ? MF_CHECKED : 0, CMD_GLOW, L"Glow behind characters");
-    submenu(m, L"Motion", MOTIONS, COUNT(MOTIONS), CMD_MOTION, motion);
-    submenu(m, L"Mouse", MOUSES, COUNT(MOUSES), CMD_MOUSE, mouse);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, 0, CMD_QUIT, L"Quit");
-
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(tray);  /* so the menu closes when clicking elsewhere */
     int cmd = TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_RETURNCMD, p.x, p.y, 0, tray, NULL);
     DestroyMenu(m);
-
     if (cmd == CMD_QUIT) DestroyWindow(tray);
-    else if (cmd == CMD_ON) { set_int(L"Wallpaper", on = !on); on ? attach() : detach(); }
-    else if (cmd == CMD_CHOOSE) choose_image();
-    else if (cmd == CMD_GLOW) { set_int(L"Glow", glow = !glow); attach(); }
-    else if (cmd >= CMD_MOUSE) { set_int(L"Mouse", mouse = cmd - CMD_MOUSE); start_motion(); }
-    else if (cmd >= CMD_MOTION) { set_int(L"Motion", motion = cmd - CMD_MOTION); start_motion(); }
-    else if (cmd >= CMD_SET) { set_int(L"CharSet", charset = cmd - CMD_SET); attach(); }
-    else if (cmd >= CMD_COLS) { set_int(L"ColumnsIndex", columns = cmd - CMD_COLS); attach(); }
+    else if (cmd == CMD_OPEN) open_window();
+    else if (cmd == CMD_ON) {
+        set_int(L"Wallpaper", on = !on);
+        attach();
+        if (main_w) CheckDlgButton(main_w, ID_ON, on);
+    }
 }
 
 static LRESULT CALLBACK tray_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
 {
     if (msg == WM_APP) {
-        if (LOWORD(l) == WM_RBUTTONUP || LOWORD(l) == WM_LBUTTONUP) show_menu();
+        if (LOWORD(l) == WM_LBUTTONUP) open_window();
+        else if (LOWORD(l) == WM_RBUTTONUP) show_menu();
     } else if (msg == taskbar_created) {  /* Explorer restarted: our icon and window died with it */
         Shell_NotifyIconW(NIM_ADD, &nid);
         attach();
@@ -641,6 +845,21 @@ static void load_image(void)
     SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, image, 0);
     if (GetFileAttributesW(image) == INVALID_FILE_ATTRIBUTES)
         ExpandEnvironmentStringsW(L"%APPDATA%\\Microsoft\\Windows\\Themes\\TranscodedWallpaper", image, MAX_PATH);
+}
+
+/* The library folder; an image in use from outside it is copied in, so it shows up as saved. */
+static void open_library(void)
+{
+    WCHAR copy[MAX_PATH];
+    ExpandEnvironmentStringsW(L"%APPDATA%\\Glyphscape", lib, MAX_PATH);
+    CreateDirectoryW(lib, NULL);
+    lstrcatW(lib, L"\\Library");
+    CreateDirectoryW(lib, NULL);
+    int n = lstrlenW(lib);
+    if (!image[0] || (lstrlenW(image) > n && CompareStringOrdinal(image, n, lib, n, TRUE) == CSTR_EQUAL)
+        || GetFileAttributesW(image) == INVALID_FILE_ATTRIBUTES || !store(image, copy)) return;
+    lstrcpyW(image, copy);
+    save_image();
 }
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
@@ -662,11 +881,20 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
     motion = get_int(L"Motion", 0, COUNT(MOTIONS) - 1);
     mouse = get_int(L"Mouse", 1, COUNT(MOUSES) - 1);
     load_image();
+    open_library();
+    INITCOMMONCONTROLSEX icc = { sizeof icc, ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES };
+    InitCommonControlsEx(&icc);
 
     WNDCLASSW wc = { 0, tray_proc, 0, 0, hi, NULL, NULL, NULL, NULL, L"GlyphscapeTray" };
     RegisterClassW(&wc);
     wc.lpfnWndProc = wall_proc;
     wc.lpszClassName = L"GlyphscapeWall";
+    RegisterClassW(&wc);
+    wc.lpfnWndProc = main_proc;
+    wc.lpszClassName = L"GlyphscapeMain";
+    wc.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     RegisterClassW(&wc);
 
     /* A hidden top-level window (not message-only, so it gets TaskbarCreated and display changes). */
@@ -682,8 +910,11 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
     Shell_NotifyIconW(NIM_ADD, &nid);
 
     attach();
+    if (lstrcmpiW(cmdline, L"/tray")) open_window();  /* started with Windows: stay in the tray */
     MSG msg;
-    while (GetMessageW(&msg, NULL, 0, 0) > 0) DispatchMessageW(&msg);
+    while (GetMessageW(&msg, NULL, 0, 0) > 0)
+        if (!main_w || !IsDialogMessageW(main_w, &msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    if (main_w) DestroyWindow(main_w);
     Shell_NotifyIconW(NIM_DELETE, &nid);
     detach();
     return 0;
