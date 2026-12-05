@@ -29,7 +29,7 @@ working, committed and pushed before the next one starts.
 
 ## Progress
 
-- [ ] 0 Skeleton
+- [x] 0 Skeleton (9 KB exe, ~1.7 MB working set)
 - [ ] 1 Generative ASCII wallpaper
 - [ ] 2 Reactive wallpaper
 - [ ] 3 Real sky
