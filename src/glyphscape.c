@@ -716,6 +716,7 @@ enum { TITLE_H = 48, CARD_W = 176, CARD_H = 140, GAP = 16 };
 typedef struct { RECT r; int id; } Zone;
 static Zone zones[128];
 static int zone_n, hover, pressed, tracking, scroll;
+static RECT preview;
 static HFONT f_body, f_small, f_label, f_head, f_brand, f_big;
 static HICON logo;
 static void *gg;  /* GDI+ graphics of the frame being painted, for antialiased shapes */
@@ -907,6 +908,45 @@ static void gallery(HDC dc, RECT v)
     }
 }
 
+static void draw_preview(HDC dc, RECT r)
+{
+    if (wall && W && H) {
+        SetStretchBltMode(dc, HALFTONE);
+        SetBrushOrgEx(dc, 0, 0, NULL);
+        StretchBlt(dc, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                   back ? back : mem, 0, 0, W, H, SRCCOPY);
+        round_corners(r, S(12), C_BG);
+        RECT badge = rect(r.left + S(10), r.top + S(10), S(110), S(20));
+        fill_round(badge, S(10), C_BG);
+        SetTextCharacterExtra(dc, S(1));
+        text(dc, L"LIVE PREVIEW", badge, f_label, C_ACCENT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SetTextCharacterExtra(dc, 0);
+    } else {
+        fill_round(r, S(12), C_PANEL);
+        text(dc, on ? L"Add an image to see it here" : L"The ASCII wallpaper is off", r, f_body, C_DIM,
+             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+}
+
+/* Repaints just the preview, straight to the window: the rest stays as it is. */
+static void tick_preview(void)
+{
+    int pw = preview.right - preview.left, ph = preview.bottom - preview.top;
+    HDC dc = GetDC(main_w), buf = CreateCompatibleDC(dc);
+    HBITMAP bmp = CreateCompatibleBitmap(dc, pw, ph);
+    SelectObject(buf, bmp);
+    SetBkMode(buf, TRANSPARENT);
+    GdipCreateFromHDC(buf, &gg);
+    GdipSetSmoothingMode(gg, 4);
+    GdipSetPixelOffsetMode(gg, 4);
+    draw_preview(buf, rect(0, 0, pw, ph));
+    GdipDeleteGraphics(gg);
+    BitBlt(dc, preview.left, preview.top, pw, ph, buf, 0, 0, SRCCOPY);
+    DeleteDC(buf);
+    DeleteObject(bmp);
+    ReleaseDC(main_w, dc);
+}
+
 static void paint(HDC dc, int w, int h)
 {
     static const WCHAR *cols_names[] = { L"80", L"120", L"160", L"200", L"240", L"320" };
@@ -919,17 +959,26 @@ static void paint(HDC dc, int w, int h)
     { void *p; GdipCreatePath(0, &p); GdipAddPathRectangle(p, 0, 0, w, h); fill_path(p, C_BG); }
     title_bar(dc, w);
 
+    /* live preview: a scaled copy of what the wallpaper shows right now */
+    int gx = S(24), gw = S(3 * CARD_W + 2 * GAP), ph = S(290);
+    preview = rect(gx, S(58), gw, ph);
+    if (wall && W && H) {
+        int pw = min(gw, ph * W / H);
+        preview = rect(gx + (gw - pw) / 2, S(58), pw, min(ph, pw * H / W));
+    }
+    draw_preview(dc, preview);
+
     /* library */
-    int gx = S(24), gw = S(3 * CARD_W + 2 * GAP);
-    text(dc, L"Library", rect(gx, S(58), S(200), S(30)), f_head, C_TEXT, DT_SINGLELINE);
+    int ly = preview.bottom + S(18);
+    text(dc, L"Library", rect(gx, ly, S(200), S(30)), f_head, C_TEXT, DT_SINGLELINE);
     wsprintfW(count, item_n == 1 ? L"1 wallpaper" : L"%d wallpapers", item_n);
-    text(dc, count, rect(gx, S(88), S(200), S(18)), f_small, C_DIM, DT_SINGLELINE);
+    text(dc, count, rect(gx, ly + S(30), S(200), S(18)), f_small, C_DIM, DT_SINGLELINE);
     if (item_n) {
-        RECT add = rect(gx + gw - S(128), S(64), S(128), S(36));
+        RECT add = rect(gx + gw - S(128), ly + S(6), S(128), S(36));
         fill_round(add, S(18), zone(add, Z_ADD) ? C_ACCENT_HI : C_ACCENT);
         text(dc, L"+  Add image", add, f_body, C_BG, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
-    gallery(dc, (RECT){ gx, S(118), gx + gw, h - S(24) });
+    gallery(dc, (RECT){ gx, ly + S(60), gx + gw, h - S(24) });
 
     /* settings */
     int px = gx + gw + S(20), pw = w - px - S(24), x = px + S(20), cw_ = pw - S(40), y;
@@ -979,7 +1028,8 @@ static void act(int id)
 static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
 {
     switch (msg) {
-    case WM_CREATE: main_w = h; DragAcceptFiles(h, TRUE); return 0;
+    case WM_CREATE: main_w = h; DragAcceptFiles(h, TRUE); SetTimer(h, 1, FRAME_MS, NULL); return 0;
+    case WM_TIMER: if (back && wall && !IsIconic(h)) tick_preview(); return 0;  /* keep the preview moving */
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -1066,7 +1116,7 @@ static void open_window(void)
         load_library();
         RECT work;
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-        int w = S(900), h = S(640);
+        int w = S(900), h = S(700);
         CreateWindowExW(WS_EX_APPWINDOW, L"GlyphscapeMain", L"Glyphscape", WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
                         (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2, w, h, NULL, NULL, inst, NULL);
         if (!main_w) return;
