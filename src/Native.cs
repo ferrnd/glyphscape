@@ -138,31 +138,6 @@ namespace Glyphscape
         [DllImport("user32", CharSet = CharSet.Unicode)]
         public static extern bool SystemParametersInfo(uint action, uint param, StringBuilder value, uint winIni);
 
-        [StructLayout(LayoutKind.Sequential)]
-        public struct BITMAPINFOHEADER
-        {
-            public int biSize, biWidth, biHeight;
-            public short biPlanes, biBitCount;
-            public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant;
-        }
-
-        // A 32-bit top-down bitmap whose pixels we can write directly.
-        protected static IntPtr CreatePixelBuffer(IntPtr dc, int w, int h, out IntPtr bits)
-        {
-            var bi = new BITMAPINFOHEADER
-            {
-                biSize = Marshal.SizeOf(typeof(BITMAPINFOHEADER)),
-                biWidth = w,
-                biHeight = -h,
-                biPlanes = 1,
-                biBitCount = 32
-            };
-            return CreateDIBSection(dc, ref bi, 0, out bits, IntPtr.Zero, 0);
-        }
-
-        [DllImport("gdi32")]
-        public static extern IntPtr CreateDIBSection(IntPtr dc, ref BITMAPINFOHEADER bmi, uint usage, out IntPtr bits, IntPtr section, uint offset);
-        [DllImport("gdi32")] public static extern bool GdiFlush();
         [DllImport("gdi32")] public static extern IntPtr CreateCompatibleDC(IntPtr dc);
         [DllImport("gdi32")] public static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
         [DllImport("gdi32")] public static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
