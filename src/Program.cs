@@ -1,7 +1,6 @@
 using System;
 using System.Threading;
 
-
 namespace Glyphscape
 {
     abstract class Program : Native
@@ -14,8 +13,13 @@ namespace Glyphscape
             {
                 if (!first) return; // already running
 
-                using (var tray = new Tray())
+                SetProcessDPIAware(); // real pixels, so text stays sharp on scaled displays
+
+                using (var wallpaper = new Wallpaper())
+                using (var tray = new Tray(wallpaper))
                 {
+                    wallpaper.Attach();
+
                     // Idle apps should not hold on to startup memory.
                     EmptyWorkingSet(GetCurrentProcess());
 
