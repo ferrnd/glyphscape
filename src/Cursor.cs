@@ -40,8 +40,13 @@ namespace Glyphscape
             bool moved = over && Math.Abs(p.X - lastX) + Math.Abs(p.Y - lastY) >= cw;
             if (moved)
             {
-                trail.Add(new TrailPoint { X = p.X, Y = p.Y, Born = time });
-                if (trail.Count > 48) trail.RemoveAt(0);
+                // Fill the whole path since the last frame (one point per cell), so fast moves leave
+                // an unbroken trail. A jump from off the desktop starts fresh instead.
+                double dx = p.X - lastX, dy = p.Y - lastY, dist = Math.Sqrt(dx * dx + dy * dy);
+                int steps = cursorWasOver && dist < width ? Math.Max(1, (int)(dist / cw)) : 1;
+                for (int n = 1; n <= steps; n++)
+                    trail.Add(new TrailPoint { X = lastX + dx * n / steps, Y = lastY + dy * n / steps, Born = time });
+                if (trail.Count > 400) trail.RemoveRange(0, trail.Count - 400);
                 lastX = p.X;
                 lastY = p.Y;
             }
@@ -106,7 +111,7 @@ namespace Glyphscape
             int x = (i % cols) * cw, y = (i / cols) * ch;
             if (rng.Next(10) < 3)
             {
-                BitBlt(backDc, x, y, cw, ch, memDc, x + rng.Next(-cw / 2, cw / 2 + 1), y + rng.Next(-ch / 4, ch / 4 + 1), SRCCOPY);
+                BitBlt(backDc, x, y, cw, ch, BaseDc, x + rng.Next(-cw / 2, cw / 2 + 1), y + rng.Next(-ch / 4, ch / 4 + 1), SRCCOPY);
                 return true;
             }
             char c = ramp.Length > 1 ? ramp[1 + rng.Next(ramp.Length - 1)] : ramp[0];
@@ -143,7 +148,7 @@ namespace Glyphscape
                     if (d >= radius || d < 1) continue;
                     double push = (1 - d / radius) * radius * 0.45;
                     int i = y * cols + x;
-                    BitBlt(backDc, x * cw, y * ch, cw, ch, memDc,
+                    BitBlt(backDc, x * cw, y * ch, cw, ch, BaseDc,
                         x * cw - (int)(dx / d * push), y * ch - (int)(dy / d * push), SRCCOPY);
                     painted.Add(i);
                     Grow(ref dirty, i);
@@ -154,7 +159,7 @@ namespace Glyphscape
         void Restore(int i)
         {
             int x = (i % cols) * cw, y = (i / cols) * ch;
-            BitBlt(backDc, x, y, cw, ch, memDc, x, y, SRCCOPY);
+            BitBlt(backDc, x, y, cw, ch, BaseDc, x, y, SRCCOPY);
         }
 
         void Grow(ref RECT r, int i)

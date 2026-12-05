@@ -13,6 +13,8 @@ namespace Glyphscape
         public static readonly string[] MotionNames = { "Still", "Sway", "Wave", "Wobble", "Breathe", "Glitch" };
         const string ClassName = "GlyphscapeWallpaper";
         const uint FrameMs = 83;   // ~12 fps is plenty for a slow wave
+        const uint CursorMs = 33;  // ~30 fps so cursor effects follow the hand
+        uint motionDue;            // ms gathered toward the next motion frame
         const int Strip = 3;       // rows of pixels moved together
         const int ColumnStrip = 8; // columns are slower to move, so they go in wider strips
         static readonly UIntPtr TimerId = (UIntPtr)1;
@@ -21,6 +23,7 @@ namespace Glyphscape
         IntPtr hwnd, memDc, bitmap, oldBitmap;
         IntPtr backDc, backBitmap, oldBack; // frame being composed while moving
         IntPtr midDc, midBitmap, oldMid;    // extra pass for Wobble
+        IntPtr frameDc, frameBitmap, oldFrame; // latest motion frame, without cursor effects
         readonly Random rng = new Random();
         int glitchFrames;
         double time;
@@ -143,10 +146,15 @@ namespace Glyphscape
             if (hwnd == IntPtr.Zero || (Motion == 0 && Mouse == 0)) return;
             backDc = NewBuffer(out backBitmap, out oldBack);
             if (font != IntPtr.Zero) oldBackFont = SelectObject(backDc, font);
-            if (Motion == 3) midDc = NewBuffer(out midBitmap, out oldMid); // Wobble works in two passes
-            SetStretchBltMode(backDc, 3); // COLORONCOLOR: plain pixel copies when stretching
             BitBlt(backDc, 0, 0, width, height, memDc, 0, 0, SRCCOPY);
-            SetTimer(hwnd, TimerId, FrameMs, IntPtr.Zero);
+            if (Motion != 0)
+            {
+                frameDc = NewBuffer(out frameBitmap, out oldFrame);
+                SetStretchBltMode(frameDc, 3); // COLORONCOLOR: plain pixel copies when stretching
+                BitBlt(frameDc, 0, 0, width, height, memDc, 0, 0, SRCCOPY);
+            }
+            if (Motion == 3) midDc = NewBuffer(out midBitmap, out oldMid); // Wobble works in two passes
+            SetTimer(hwnd, TimerId, Mouse != 0 ? CursorMs : FrameMs, IntPtr.Zero);
         }
 
         IntPtr NewBuffer(out IntPtr bmp, out IntPtr old)
@@ -178,18 +186,19 @@ namespace Glyphscape
             trail.Clear();
             lastPainted.Clear();
             FreeBuffer(ref midDc, midBitmap, oldMid);
+            FreeBuffer(ref frameDc, frameBitmap, oldFrame);
             Present();
         }
 
-        // Builds the next frame in backDc. Returns false when nothing changed (no repaint needed).
+        // Builds the next motion frame in frameDc. Returns false when nothing changed (no repaint needed).
         bool Animate()
         {
             double amp = Math.Max(3, width / 300.0);
             switch (Motion)
             {
-                case 1: ShiftRows(backDc, memDc, amp); return true;
-                case 2: ShiftColumns(backDc, memDc, amp); return true;
-                case 3: ShiftRows(midDc, memDc, amp * 0.8); ShiftColumns(backDc, midDc, amp * 0.8); return true;
+                case 1: ShiftRows(frameDc, memDc, amp); return true;
+                case 2: ShiftColumns(frameDc, memDc, amp); return true;
+                case 3: ShiftRows(midDc, memDc, amp * 0.8); ShiftColumns(frameDc, midDc, amp * 0.8); return true;
                 case 4: Breathe(); return true;
                 case 5: return Glitch();
             }
@@ -228,7 +237,7 @@ namespace Glyphscape
         {
             double zoom = 1 + 0.03 * (0.5 - 0.5 * Math.Cos(time * 0.5));
             int sw = (int)(width / zoom), sh = (int)(height / zoom);
-            StretchBlt(backDc, 0, 0, width, height, memDc, (width - sw) / 2, (height - sh) / 2, sw, sh, SRCCOPY);
+            StretchBlt(frameDc, 0, 0, width, height, memDc, (width - sw) / 2, (height - sh) / 2, sw, sh, SRCCOPY);
         }
 
         // Mostly still; now and then a few bands of the image jump sideways for a moment.
@@ -236,17 +245,17 @@ namespace Glyphscape
         {
             if (glitchFrames > 0)
             {
-                if (--glitchFrames == 0) { BitBlt(backDc, 0, 0, width, height, memDc, 0, 0, SRCCOPY); return true; }
+                if (--glitchFrames == 0) { BitBlt(frameDc, 0, 0, width, height, memDc, 0, 0, SRCCOPY); return true; }
                 return false;
             }
             if (rng.Next(25) != 0) return false; // about every two seconds
-            BitBlt(backDc, 0, 0, width, height, memDc, 0, 0, SRCCOPY);
+            BitBlt(frameDc, 0, 0, width, height, memDc, 0, 0, SRCCOPY);
             for (int n = 1 + rng.Next(4); n > 0; n--)
             {
                 int y = rng.Next(height), h = 4 + rng.Next(40), dx = (rng.Next(2) == 0 ? -1 : 1) * (10 + rng.Next(60));
-                BitBlt(backDc, dx, y, width, h, memDc, 0, y, SRCCOPY);
-                if (dx > 0) StretchBlt(backDc, 0, y, dx, h, memDc, 0, y, 1, h, SRCCOPY);
-                else StretchBlt(backDc, width + dx, y, -dx, h, memDc, width - 1, y, 1, h, SRCCOPY);
+                BitBlt(frameDc, dx, y, width, h, memDc, 0, y, SRCCOPY);
+                if (dx > 0) StretchBlt(frameDc, 0, y, dx, h, memDc, 0, y, 1, h, SRCCOPY);
+                else StretchBlt(frameDc, width + dx, y, -dx, h, memDc, width - 1, y, 1, h, SRCCOPY);
             }
             glitchFrames = 2 + rng.Next(3);
             return true;
@@ -395,13 +404,25 @@ namespace Glyphscape
         void Tick()
         {
             if (DesktopHidden()) return; // nobody can see it: spend nothing
-            time += FrameMs / 1000.0;
-            bool full = Motion != 0 && Animate();
+            uint tick = Mouse != 0 ? CursorMs : FrameMs;
+            time += tick / 1000.0;
+            // Motion keeps its own slower pace; the cursor layer runs on every tick.
+            motionDue += tick;
+            bool full = false;
+            if (Motion != 0 && motionDue >= FrameMs)
+            {
+                motionDue = 0;
+                full = Animate();
+                if (full) BitBlt(backDc, 0, 0, width, height, frameDc, 0, 0, SRCCOPY);
+            }
             RECT dirty = new RECT();
             bool touched = Mouse != 0 && CursorStep(full, out dirty);
             if (full) Present();
             else if (touched) Present(dirty);
         }
+
+        // What a cell looks like without cursor effects: the current motion frame, or the still image.
+        IntPtr BaseDc { get { return frameDc != IntPtr.Zero ? frameDc : memDc; } }
 
         void Present(RECT r)
         {
