@@ -3,7 +3,7 @@
 Pick any image and Glyphscape turns it into an ASCII wallpaper that sits behind your desktop
 icons. Then choose how it behaves: still, swaying, or reacting to the mouse.
 
-One tiny native Windows exe (C#, built with the Windows-bundled `csc.exe`, no installers, no web).
+One tiny native Windows exe (a single C file, built with GCC; no runtime, no installers, no web).
 Built one stage at a time; each stage ends working, committed and pushed before the next one starts.
 
 ## Why this direction
@@ -38,5 +38,5 @@ nothing after that, and animations only redraw what actually moves.
 - [x] 2 Look options (columns 80-320, Classic / Binary / Blocks / Dense, glow on/off)
 - [x] 3 Sway (~1% CPU at 12 fps, characters never redrawn)
 - [x] 4 Mouse reaction (Wind / Wake / Repel, on top of any motion, under 0.5% CPU while moving)
-- [ ] 5 Lightness pass
+- [x] 5 Lightness pass (ported to C: ~20 MB to ~2 MB private memory, 1,100 to 600 lines)
 - [ ] 6 Polish & release
