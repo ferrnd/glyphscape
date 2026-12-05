@@ -1,34 +1,28 @@
 using System;
 using System.Runtime.InteropServices;
 
-
 namespace Glyphscape
 {
-    // Notification-area icon backed by a hidden message-only window.
+    // Notification-area icon and menu, backed by a hidden top-level window.
+    // (Not a message-only window: those never get broadcasts like TaskbarCreated or WM_DISPLAYCHANGE.)
     sealed class Tray : Native, IDisposable
     {
         const uint CallbackMsg = WM_USER + 1;
-        const int CmdQuit = 1;
+        const int CmdQuit = 1, CmdWallpaper = 2, CmdModeBase = 100;
 
         readonly WndProc proc;   // kept alive so the GC never collects the callback
         readonly uint taskbarCreated;
-        IntPtr hwnd;
+        readonly Wallpaper wallpaper;
+        readonly IntPtr hwnd;
         NOTIFYICONDATA icon;
 
-        public Tray()
+        public Tray(Wallpaper wallpaper)
         {
+            this.wallpaper = wallpaper;
             proc = WindowProc;
-            IntPtr inst = GetModuleHandle(IntPtr.Zero);
-            var wc = new WNDCLASSEX
-            {
-                cbSize = Marshal.SizeOf(typeof(WNDCLASSEX)),
-                lpfnWndProc = proc,
-                hInstance = inst,
-                lpszClassName = "GlyphscapeTray"
-            };
-            RegisterClassEx(ref wc);
-            hwnd = CreateWindowEx(0, wc.lpszClassName, "Glyphscape", 0, 0, 0, 0, 0,
-                HWND_MESSAGE, IntPtr.Zero, inst, IntPtr.Zero);
+            RegisterWindowClass("GlyphscapeTray", proc);
+            hwnd = CreateWindowEx(0, "GlyphscapeTray", "Glyphscape", 0, 0, 0, 0, 0,
+                IntPtr.Zero, IntPtr.Zero, GetModuleHandle(IntPtr.Zero), IntPtr.Zero);
 
             // Explorer broadcasts this after it restarts; the icon must be re-added then.
             taskbarCreated = RegisterWindowMessage("TaskbarCreated");
@@ -57,6 +51,12 @@ namespace Glyphscape
             if (msg == taskbarCreated && taskbarCreated != 0)
             {
                 Shell_NotifyIcon(NIM_ADD, ref icon);
+                wallpaper.Attach(); // the old wallpaper layer died with Explorer
+                return IntPtr.Zero;
+            }
+            if (msg == WM_DISPLAYCHANGE)
+            {
+                wallpaper.Attach(); // resolution or monitors changed
                 return IntPtr.Zero;
             }
             if (msg == WM_DESTROY)
@@ -70,7 +70,13 @@ namespace Glyphscape
         void ShowMenu()
         {
             IntPtr menu = CreatePopupMenu();
-            AppendMenu(menu, MF_STRING | MF_GRAYED, UIntPtr.Zero, "Glyphscape");
+            AppendMenu(menu, MF_STRING | (wallpaper.Enabled ? MF_CHECKED : 0), (UIntPtr)CmdWallpaper, "ASCII wallpaper");
+            AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
+            for (int i = 0; i < wallpaper.Effects.Length; i++)
+            {
+                uint flags = MF_STRING | (i == wallpaper.Current ? MF_CHECKED : 0) | (wallpaper.Enabled ? 0 : MF_GRAYED);
+                AppendMenu(menu, flags, (UIntPtr)(uint)(CmdModeBase + i), wallpaper.Effects[i].Name);
+            }
             AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
             AppendMenu(menu, MF_STRING, (UIntPtr)CmdQuit, "Quit");
 
@@ -81,6 +87,8 @@ namespace Glyphscape
             DestroyMenu(menu);
 
             if (cmd == CmdQuit) DestroyWindow(hwnd);
+            else if (cmd == CmdWallpaper) wallpaper.Enabled = !wallpaper.Enabled;
+            else if (cmd >= CmdModeBase && cmd < CmdModeBase + wallpaper.Effects.Length) wallpaper.SetEffect(cmd - CmdModeBase);
         }
 
         public void Dispose()
