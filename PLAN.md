@@ -38,5 +38,5 @@ nothing after that, and animations only redraw what actually moves.
 - [x] 2 Look options (columns 80-320, Classic / Binary / Blocks / Dense, glow on/off)
 - [x] 3 Sway (~1% CPU at 12 fps, characters never redrawn)
 - [x] 4 Mouse reaction (Wind / Wake / Repel, on top of any motion, under 0.5% CPU while moving)
-- [x] 5 Lightness pass (ported to C: ~20 MB to ~2 MB private memory, 1,100 to 600 lines)
+- [x] 5 Lightness pass (ported to C: ~20 MB to ~2 MB private memory, 1,100 lines of C# to ~690 lines of C)
 - [ ] 6 Polish & release
