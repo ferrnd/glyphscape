@@ -865,7 +865,12 @@ static void open_library(void)
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
 {
     CreateMutexW(NULL, TRUE, L"Glyphscape.SingleInstance");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {  /* already running: open its window instead */
+        HWND running = FindWindowW(L"GlyphscapeTray", NULL);
+        AllowSetForegroundWindow(ASFW_ANY);
+        if (running && lstrcmpiW(cmdline, L"/tray")) PostMessageW(running, WM_APP, 0, WM_LBUTTONUP);
+        return 0;
+    }
     inst = hi;
     seed = GetTickCount() | 1;
     SetProcessDPIAware();  /* real pixels, so text stays sharp on scaled displays */
