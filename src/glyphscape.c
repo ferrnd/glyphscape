@@ -717,6 +717,7 @@ typedef struct { RECT r; int id; } Zone;
 static Zone zones[128];
 static int zone_n, hover, pressed, tracking, scroll;
 static HFONT f_body, f_small, f_label, f_head, f_brand, f_big;
+static HICON logo;
 static void *gg;  /* GDI+ graphics of the frame being painted, for antialiased shapes */
 
 static COLORREF cr(DWORD c) { return RGB(c >> 16 & 255, c >> 8 & 255, c & 255); }
@@ -827,7 +828,7 @@ static int toggle(HDC dc, int x, int y, int w, const WCHAR *title, const WCHAR *
 
 static void title_bar(HDC dc, int w)
 {
-    text(dc, L"@", rect(S(22), 0, S(24), S(TITLE_H)), f_brand, C_ACCENT, DT_SINGLELINE | DT_VCENTER);
+    DrawIconEx(dc, S(20), (S(TITLE_H) - S(20)) / 2, logo, S(20), S(20), 0, NULL, DI_NORMAL);
     text(dc, L"glyphscape", rect(S(44), 0, S(140), S(TITLE_H)), f_brand, C_TEXT, DT_SINGLELINE | DT_VCENTER);
     RECT min_r = rect(w - S(92), 0, S(46), S(TITLE_H)), close_r = rect(w - S(46), 0, S(46), S(TITLE_H));
     if (zone(min_r, Z_MIN)) { void *p; GdipCreatePath(0, &p); GdipAddPathRectangle(p, min_r.left, 0, S(46), S(TITLE_H)); fill_path(p, C_HOVER); }
@@ -1033,6 +1034,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
     case WM_DESTROY: {
         HFONT fonts[] = { f_body, f_small, f_label, f_head, f_brand, f_big };
         for (int i = 0; i < COUNT(fonts); i++) DeleteObject(fonts[i]);
+        DestroyIcon(logo);
         free_library();
         main_w = NULL;
         hover = tracking = 0;
@@ -1060,6 +1062,7 @@ static void open_window(void)
         f_head = ui_font(L"Segoe UI", 22, FW_SEMIBOLD);
         f_brand = ui_font(L"Consolas", 17, FW_BOLD);
         f_big = ui_font(L"Segoe UI Light", 52, FW_LIGHT);
+        logo = LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, S(20), S(20), 0);
         load_library();
         RECT work;
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
@@ -1169,7 +1172,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
     RegisterClassW(&wc);
     wc.lpfnWndProc = main_proc;
     wc.lpszClassName = L"GlyphscapeMain";
-    wc.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1));
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
     wc.style = CS_DROPSHADOW;
     RegisterClassW(&wc);
@@ -1182,7 +1185,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
     nid.uID = 1;
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = WM_APP;
-    nid.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    nid.hIcon = LoadImageW(hi, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
     lstrcpyW(nid.szTip, L"Glyphscape");
     Shell_NotifyIconW(NIM_ADD, &nid);
 

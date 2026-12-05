@@ -1,3 +1,5 @@
+<img src="src/glyphscape.png" width="96" alt="">
+
 # Glyphscape
 
 Turn any image into an ASCII wallpaper that lives behind your desktop icons — still, swaying,
