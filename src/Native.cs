@@ -68,7 +68,7 @@ namespace Glyphscape
         public const uint WS_CHILD = 0x40000000, WS_VISIBLE = 0x10000000;
         public const uint NIM_ADD = 0, NIM_DELETE = 2;
         public const uint NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4;
-        public const uint MF_STRING = 0, MF_GRAYED = 1, MF_CHECKED = 8, MF_SEPARATOR = 0x800;
+        public const uint MF_STRING = 0, MF_GRAYED = 1, MF_CHECKED = 8, MF_POPUP = 0x10, MF_SEPARATOR = 0x800;
         public const uint TPM_RIGHTBUTTON = 2, TPM_RETURNCMD = 0x100;
         public const uint SRCCOPY = 0x00CC0020, BLACKNESS = 0x00000042;
         public const uint SPI_SETDESKWALLPAPER = 0x0014, SPI_GETDESKWALLPAPER = 0x0073;

@@ -8,7 +8,7 @@ namespace Glyphscape
     sealed class Tray : Native, IDisposable
     {
         const uint CallbackMsg = WM_USER + 1;
-        const int CmdQuit = 1, CmdWallpaper = 2, CmdChoose = 3, CmdGlow = 4;
+        const int CmdQuit = 1, CmdWallpaper = 2, CmdChoose = 3, CmdGlow = 4, CmdColumnsBase = 100, CmdCharSetBase = 200;
 
         readonly WndProc proc;   // kept alive so the GC never collects the callback
         readonly uint taskbarCreated;
@@ -72,6 +72,21 @@ namespace Glyphscape
             IntPtr menu = CreatePopupMenu();
             AppendMenu(menu, MF_STRING | (wallpaper.Enabled ? MF_CHECKED : 0), (UIntPtr)CmdWallpaper, "ASCII wallpaper");
             AppendMenu(menu, MF_STRING, (UIntPtr)CmdChoose, "Choose image...");
+            AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
+
+            IntPtr columns = CreatePopupMenu();
+            for (int i = 0; i < Wallpaper.ColumnChoices.Length; i++)
+            {
+                int c = Wallpaper.ColumnChoices[i];
+                AppendMenu(columns, MF_STRING | (c == wallpaper.Columns ? MF_CHECKED : 0), (UIntPtr)(uint)(CmdColumnsBase + i), c.ToString());
+            }
+            AppendMenu(menu, MF_POPUP, (UIntPtr)(ulong)columns.ToInt64(), "Columns");
+
+            IntPtr sets = CreatePopupMenu();
+            for (int i = 0; i < Converter.SetNames.Length; i++)
+                AppendMenu(sets, MF_STRING | (i == wallpaper.CharSet ? MF_CHECKED : 0), (UIntPtr)(uint)(CmdCharSetBase + i), Converter.SetNames[i]);
+            AppendMenu(menu, MF_POPUP, (UIntPtr)(ulong)sets.ToInt64(), "Characters");
+
             AppendMenu(menu, MF_STRING | (wallpaper.Glow ? MF_CHECKED : 0), (UIntPtr)CmdGlow, "Glow behind characters");
             AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
             AppendMenu(menu, MF_STRING, (UIntPtr)CmdQuit, "Quit");
@@ -85,6 +100,10 @@ namespace Glyphscape
             if (cmd == CmdQuit) DestroyWindow(hwnd);
             else if (cmd == CmdWallpaper) wallpaper.Enabled = !wallpaper.Enabled;
             else if (cmd == CmdGlow) wallpaper.Glow = !wallpaper.Glow;
+            else if (cmd >= CmdColumnsBase && cmd < CmdColumnsBase + Wallpaper.ColumnChoices.Length)
+                wallpaper.Columns = Wallpaper.ColumnChoices[cmd - CmdColumnsBase];
+            else if (cmd >= CmdCharSetBase && cmd < CmdCharSetBase + Converter.SetNames.Length)
+                wallpaper.CharSet = cmd - CmdCharSetBase;
             else if (cmd == CmdChoose)
             {
                 string path = PickImageFile(hwnd);
