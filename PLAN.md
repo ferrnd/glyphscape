@@ -1,42 +1,42 @@
 # Glyphscape — Plan
 
-One tiny native Windows exe (C#, built with the Windows-bundled `csc.exe`, no installers, no web)
-that turns the desktop into a living ASCII world. Built one stage at a time; each stage ends
-working, committed and pushed before the next one starts.
+Pick any image and Glyphscape turns it into an ASCII wallpaper that sits behind your desktop
+icons. Then choose how it behaves: still, swaying, or reacting to the mouse.
+
+One tiny native Windows exe (C#, built with the Windows-bundled `csc.exe`, no installers, no web).
+Built one stage at a time; each stage ends working, committed and pushed before the next one starts.
+
+## Why this direction
+
+The first version generated full-screen animations every frame and stuttered on weaker PCs.
+Here the heavy work (turning the image into ASCII) happens **once**. A still wallpaper costs
+nothing after that, and animations only redraw what actually moves.
 
 ## Stages
 
 | # | Stage | What "done" means |
 |---|-------|-------------------|
-| 0 | **Skeleton** | Repo, build script, empty tray app that starts/quits cleanly. |
-| 1 | **Generative ASCII wallpaper** | Animated ASCII drawn *behind the desktop icons* (WorkerW). Noise-driven, seeded by time so it never repeats. Modes: ocean, fire, rain, life. Low CPU. |
-| 2 | **Reactive wallpaper** | Animation reacts to CPU, RAM and system audio (music makes it pulse). |
-| 3 | **Real sky** | Sun, moon and stars at their real positions for your time/location, computed offline. |
-| 4 | **Terrarium** | Small glyph creatures that live, eat, breed and evolve on the wallpaper over days. |
-| 5 | **Theme that follows the sun** | Auto light/dark mode and accent colour at sunrise/sunset. |
-| 6 | **Cursor trail** | Transparent click-through overlay with ASCII particles following the mouse. |
-| 7 | **Living taskbar** | Translucent taskbar with a subtle glow that shifts with time/active app. |
-| 8 | **ASCII screensaver** | Captures the current screen and melts it into characters. |
-| 9 | **Floating ASCII widget** | Minimal clock / CPU / network corner widget. |
-| 10 | **Polish & release** | Settings in the tray menu, start with Windows, README with GIFs, v1.0.0 release. |
+| 0 | **Skeleton** | Tray app, single instance, draws behind the desktop icons. *(kept from v0)* |
+| 1 | **Image to ASCII** | "Choose image..." in the tray menu; the image becomes a coloured ASCII wallpaper, drawn once. 0% CPU while still. Choice is remembered. |
+| 2 | **Look options** | Character size, colour or monochrome, character set (classic / blocks / dense). |
+| 3 | **Sway** | Optional gentle wave motion, like the image is underwater or in the wind. Low frame rate, low cost. |
+| 4 | **Mouse reaction** | Optional: characters push away from / ripple around the cursor; only the area near the cursor is redrawn. |
+| 5 | **Lightness pass** | Measure on a weak PC; pause under full-screen apps; keep CPU near zero. |
+| 6 | **Polish & release** | Start with Windows, icon, README with GIFs, v1.0.0 release. |
 
 ## Rules
 
 - Everything in English (code, UI, commits, docs).
 - Small, meaningful commits, pushed often.
-- Each feature can be toggled on/off from the tray menu.
-- Stay minimal: only what each feature needs.
+- Every option lives in the tray menu and is remembered.
+- Stay minimal: only what each feature needs. Lightness first.
 
 ## Progress
 
-- [x] 0 Skeleton (9 KB exe, ~1.7 MB working set)
-- [x] 1 Generative ASCII wallpaper (22 KB exe, ~1% CPU, ~5 MB working set)
-- [x] 2 Reactive wallpaper (CPU = speed, RAM = density, music = brightness and beats)
-- [ ] 3 Real sky
-- [ ] 4 Terrarium
-- [ ] 5 Theme that follows the sun
-- [ ] 6 Cursor trail
-- [ ] 7 Living taskbar
-- [ ] 8 ASCII screensaver
-- [ ] 9 Floating ASCII widget
-- [ ] 10 Polish & release
+- [x] 0 Skeleton
+- [ ] 1 Image to ASCII
+- [ ] 2 Look options
+- [ ] 3 Sway
+- [ ] 4 Mouse reaction
+- [ ] 5 Lightness pass
+- [ ] 6 Polish & release
