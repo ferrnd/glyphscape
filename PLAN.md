@@ -34,7 +34,7 @@ nothing after that, and animations only redraw what actually moves.
 ## Progress
 
 - [x] 0 Skeleton
-- [ ] 1 Image to ASCII
+- [x] 1 Image to ASCII (18 KB exe, 0% CPU while still, ~3 MB working set)
 - [ ] 2 Look options
 - [ ] 3 Sway
 - [ ] 4 Mouse reaction
