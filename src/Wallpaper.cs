@@ -115,7 +115,8 @@ namespace Glyphscape
             AsciiArt art = null;
             try
             {
-                if (imagePath != null) art = Converter.Convert(imagePath, cols, rows, (double)(cols * cw) / (rows * ch));
+                if (imagePath != null)
+                    art = Converter.Convert(imagePath, cols, rows, (double)(cols * cw) / (rows * ch), Coverage(cw, ch), Settings.Glow);
             }
             catch (Exception) { } // missing or unreadable file: fall through to the hint below
 
@@ -143,6 +144,28 @@ namespace Glyphscape
 
             SelectObject(memDc, oldFont);
             DeleteObject(font);
+        }
+
+        // How much of a cell each ramp character covers, measured by drawing it white on black
+        // in the corner of the (still blank) frame and averaging the pixels.
+        unsafe double[] Coverage(int cw, int ch)
+        {
+            string ramp = Converter.Ramp;
+            var result = new double[ramp.Length];
+            SetTextColor(memDc, 0xFFFFFF);
+            for (int i = 0; i < ramp.Length; i++)
+            {
+                PatBlt(memDc, 0, 0, cw, ch, BLACKNESS);
+                char c = ramp[i];
+                TextOut(memDc, 0, 0, &c, 1);
+                long sum = 0;
+                for (int y = 0; y < ch; y++)
+                    for (int x = 0; x < cw; x++)
+                        sum += (GetPixel(memDc, x, y) >> 8) & 0xFF;
+                result[i] = sum / (255.0 * cw * ch);
+            }
+            PatBlt(memDc, 0, 0, cw, ch, BLACKNESS);
+            return result;
         }
 
         // Asks Explorer to create the WorkerW layer between the wallpaper and the icons, then finds it.

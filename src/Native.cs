@@ -194,6 +194,7 @@ namespace Glyphscape
         [DllImport("gdi32")] public static extern uint SetTextColor(IntPtr dc, uint color);
         [DllImport("gdi32")] public static extern int SetBkMode(IntPtr dc, int mode);
         [DllImport("gdi32")] public static extern uint SetBkColor(IntPtr dc, uint color);
+        [DllImport("gdi32")] public static extern uint GetPixel(IntPtr dc, int x, int y);
         [DllImport("gdi32", CharSet = CharSet.Unicode)]
         public static extern IntPtr CreateFont(int h, int w, int esc, int orient, int weight, uint italic, uint underline,
             uint strike, uint charset, uint outPrec, uint clipPrec, uint quality, uint pitch, string face);

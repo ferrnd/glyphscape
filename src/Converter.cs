@@ -25,14 +25,17 @@ namespace Glyphscape
     }
 
     // Turns an image into coloured ASCII: the image is cropped to fill the screen, shrunk to one
-    // pixel per cell, and each pixel's brightness picks a character while its colour tints it.
-    // Colours follow ASCII Video Studio's "vivid" look: contrast is stretched to the image's own
-    // range, saturation is boosted, and each colour is rescaled so thin glyphs still read bright.
+    // pixel per cell, and each pixel's brightness picks a character.
+    // Colours are faithful: a cell is seen as the mix of its character and its background, weighted
+    // by how much of the cell the glyph covers, so both colours are solved for that mix to equal the
+    // original pixel exactly. The glyph is a brighter shade of the colour, the background a darker one.
     static class Converter
     {
-        const string Ramp = " .:-=+*#%@";
+        public const string Ramp = " .:-=+*#%@";
+        const double Contrast = 0.6; // how much darker the background is than the glyph, before balancing
 
-        public static AsciiArt Convert(string path, int cols, int rows, double screenAspect)
+        // coverage[i]: fraction (0..1) of a cell covered by Ramp[i] in the font used to draw it.
+        public static AsciiArt Convert(string path, int cols, int rows, double screenAspect, double[] coverage, bool glow)
         {
             using (var src = new Bitmap(path))
             using (var small = new Bitmap(cols, rows, PixelFormat.Format32bppRgb))
@@ -82,16 +85,24 @@ namespace Glyphscape
                     int p = px[(i / cols) * stride + i % cols];
                     double r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
                     double v = Math.Max(0, Math.Min(1, (lum[i] - lo) / span));
-                    art.Chars[i] = Ramp[(int)(v * (Ramp.Length - 1) + 0.5)];
+                    int k = (int)(v * (Ramp.Length - 1) + 0.5);
+                    art.Chars[i] = Ramp[k];
+                    double c = coverage[k], max = Math.Max(r, Math.Max(g, b));
 
-                    double mx = Math.Max(r, Math.Max(g, b)), mn = Math.Min(r, Math.Min(g, b)), avg = (mx + mn) / 2;
-                    r = avg + (r - avg) * 1.6; g = avg + (g - avg) * 1.6; b = avg + (b - avg) * 1.6;
-                    double scale = (70 + 185 * Math.Pow(v, 0.8)) / Math.Max(1, Math.Max(r, Math.Max(g, b)));
-                    r *= scale; g *= scale; b *= scale;
-                    art.Colors[i] = Rgb(r, g, b);
+                    if (!glow)
+                    {
+                        // No background to balance with: brighten the glyph as far as the colour allows.
+                        double up = c > 0 && max > 0 ? Math.Min(1 / c, 255 / max) : 1;
+                        art.Colors[i] = Rgb(r * up, g * up, b * up);
+                        continue;
+                    }
 
-                    double glow = 0.45 * (0.5 + 0.5 * v); // stronger than the video app: a still image can afford it
-                    art.Glow[i] = Rgb(r * glow, g * glow, b * glow);
+                    // Glyph = colour * f, background = colour * q, with c*f + (1-c)*q = 1 (same hue, exact mix).
+                    double f = c > 0 ? Math.Min((1 - Contrast * (1 - c)) / c, 3) : 1;
+                    if (max > 0) f = Math.Min(f, 255 / max);
+                    double q = c < 1 ? Math.Max(0, (1 - c * f) / (1 - c)) : 0;
+                    art.Colors[i] = Rgb(r * f, g * f, b * f);
+                    art.Glow[i] = Rgb(r * q, g * q, b * q);
                 }
                 return art;
             }
