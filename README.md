@@ -8,13 +8,13 @@ or reacting to your mouse. A tiny native Windows app that stays out of your PC's
 ## Build
 
 One C file, no dependencies beyond what Windows ships. With [MSYS2](https://www.msys2.org)
-(`pacman -S mingw-w64-ucrt-x86_64-gcc`):
+(`pacman -S mingw-w64-i686-gcc`):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-The result is `dist\Glyphscape.exe` (~35 KB, ~2 MB of memory while running).
+The result is `dist\Glyphscape.exe` (~38 KB, ~2 MB of memory while running). It is a 32-bit exe that needs only DLLs Windows ships, so it runs on Windows 7, 8, 10 and 11, 32- or 64-bit.
 
 ## License
 
