@@ -20,7 +20,7 @@ if ($LASTEXITCODE -ne 0) { throw 'resource compilation failed' }
 
 & $gcc -std=c11 -Os -s -municode -mwindows -Wall -static-libgcc -D_WIN32_WINNT=0x0601 `
     -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections '-Wl,--gc-sections' `
-    (Join-Path $src 'glyphscape.c') $res -o $exe -lgdiplus -lcomdlg32 -lcomctl32
+    (Join-Path $src 'glyphscape.c') $res -o $exe -lgdiplus -lcomdlg32
 $ok = $LASTEXITCODE -eq 0
 Remove-Item $res
 if (-not $ok) { throw 'compilation failed' }
