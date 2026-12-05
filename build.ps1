@@ -15,7 +15,7 @@ $exe = Join-Path $dist 'Glyphscape.exe'
 
 # No WinForms/WPF on purpose: the app talks to Win32 directly to stay tiny in size and memory.
 & $csc /nologo /codepage:65001 /optimize+ /unsafe /platform:anycpu /target:winexe "/out:$exe" `
-    (Get-ChildItem "$src\*.cs").FullName
+    (Get-ChildItem $src -Recurse -Filter *.cs).FullName
 if ($LASTEXITCODE -ne 0) { throw 'compilation failed' }
 
 Write-Host ("Built {0} ({1:N0} KB)" -f $exe, ((Get-Item $exe).Length / 1KB))
