@@ -37,6 +37,6 @@ nothing after that, and animations only redraw what actually moves.
 - [x] 1 Image to ASCII (18 KB exe, 0% CPU while still, ~3 MB working set)
 - [x] 2 Look options (columns 80-320, Classic / Binary / Blocks / Dense, glow on/off)
 - [x] 3 Sway (~1% CPU at 12 fps, characters never redrawn)
-- [ ] 4 Mouse reaction
+- [x] 4 Mouse reaction (Wind / Wake / Repel, on top of any motion, under 0.5% CPU while moving)
 - [ ] 5 Lightness pass
 - [ ] 6 Polish & release
