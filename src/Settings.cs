@@ -31,6 +31,19 @@ namespace Glyphscape
             set { Set("Glow", value ? 1 : 0, RegistryValueKind.DWord); }
         }
 
+        public static int Columns
+        {
+            get { object v = Get("Columns"); return v is int ? (int)v : 200; }
+            set { Set("Columns", value, RegistryValueKind.DWord); }
+        }
+
+        // Index into Converter.Sets.
+        public static int CharSet
+        {
+            get { object v = Get("CharSet"); return v is int ? (int)v : 0; }
+            set { Set("CharSet", value, RegistryValueKind.DWord); }
+        }
+
         // null until the user picks an image.
         public static string ImagePath
         {

@@ -8,7 +8,7 @@ namespace Glyphscape
     // from it when Windows asks, so a still wallpaper costs no CPU at all.
     sealed class Wallpaper : Native, IDisposable
     {
-        const int FontHeight = 14;
+        public static readonly int[] ColumnChoices = { 80, 120, 160, 200, 240, 320 };
         const string ClassName = "GlyphscapeWallpaper";
 
         readonly WndProc proc;
@@ -40,6 +40,18 @@ namespace Glyphscape
         {
             get { return Settings.Glow; }
             set { Settings.Glow = value; Attach(); }
+        }
+
+        public int Columns
+        {
+            get { return Settings.Columns; }
+            set { Settings.Columns = value; Attach(); }
+        }
+
+        public int CharSet
+        {
+            get { return Math.Max(0, Math.Min(Converter.Sets.Length - 1, Settings.CharSet)); }
+            set { Settings.CharSet = value; Attach(); }
         }
 
         public string ImagePath
@@ -103,7 +115,9 @@ namespace Glyphscape
         {
             PatBlt(memDc, 0, 0, width, height, BLACKNESS);
             // DEFAULT_CHARSET, ANTIALIASED_QUALITY, FIXED_PITCH
-            IntPtr font = CreateFont(-FontHeight, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 1, "Consolas");
+            // Consolas glyphs are about 0.55 em wide: pick the size that gives the chosen column count.
+            int fontHeight = Math.Max(6, (int)Math.Round(width / (double)Math.Max(20, Settings.Columns) / 0.55));
+            IntPtr font = CreateFont(-fontHeight, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 1, "Consolas");
             IntPtr oldFont = SelectObject(memDc, font);
             SetBkMode(memDc, 1); // transparent
 
@@ -115,8 +129,9 @@ namespace Glyphscape
             AsciiArt art = null;
             try
             {
+                string ramp = Converter.Sets[CharSet];
                 if (imagePath != null)
-                    art = Converter.Convert(imagePath, cols, rows, (double)(cols * cw) / (rows * ch), Coverage(cw, ch), Settings.Glow);
+                    art = Converter.Convert(imagePath, cols, rows, (double)(cols * cw) / (rows * ch), ramp, Coverage(cw, ch, ramp), Settings.Glow);
             }
             catch (Exception) { } // missing or unreadable file: fall through to the hint below
 
@@ -148,9 +163,8 @@ namespace Glyphscape
 
         // How much of a cell each ramp character covers, measured by drawing it white on black
         // in the corner of the (still blank) frame and averaging the pixels.
-        unsafe double[] Coverage(int cw, int ch)
+        unsafe double[] Coverage(int cw, int ch, string ramp)
         {
-            string ramp = Converter.Ramp;
             var result = new double[ramp.Length];
             SetTextColor(memDc, 0xFFFFFF);
             for (int i = 0; i < ramp.Length; i++)
