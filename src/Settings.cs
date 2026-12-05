@@ -7,37 +7,29 @@ namespace Glyphscape
     {
         const string Key = @"Software\Glyphscape";
 
-        static int Get(string name, int fallback)
+        static object Get(string name)
         {
             using (var key = Registry.CurrentUser.OpenSubKey(Key))
-            {
-                object v = key == null ? null : key.GetValue(name);
-                return v is int ? (int)v : fallback;
-            }
+                return key == null ? null : key.GetValue(name);
         }
 
-        static void Set(string name, int value)
+        static void Set(string name, object value, RegistryValueKind kind)
         {
             using (var key = Registry.CurrentUser.CreateSubKey(Key))
-                key.SetValue(name, value, RegistryValueKind.DWord);
-        }
-
-        public static int Mode
-        {
-            get { return Get("Mode", 0); }
-            set { Set("Mode", value); }
+                key.SetValue(name, value, kind);
         }
 
         public static bool WallpaperOn
         {
-            get { return Get("Wallpaper", 1) != 0; }
-            set { Set("Wallpaper", value ? 1 : 0); }
+            get { object v = Get("Wallpaper"); return !(v is int) || (int)v != 0; }
+            set { Set("Wallpaper", value ? 1 : 0, RegistryValueKind.DWord); }
         }
 
-        public static bool Reactive
+        // null until the user picks an image.
+        public static string ImagePath
         {
-            get { return Get("Reactive", 1) != 0; }
-            set { Set("Reactive", value ? 1 : 0); }
+            get { return Get("Image") as string; }
+            set { Set("Image", value, RegistryValueKind.String); }
         }
     }
 }
