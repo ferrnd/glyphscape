@@ -311,6 +311,8 @@ static struct { float x, y, born; } trail[MAX_TRAIL];
 static int trail_n, *stamp, stamp_no, *last, last_n, *cur, cur_n, was_over;
 static double last_x = -1e9, last_y = -1e9;
 
+static int preview_point(POINT *p);
+
 static HDC base(void) { return frame ? frame : mem; }  /* a cell without cursor effects */
 static void restore(int i) { int x = i % cols * cw, y = i / cols * ch; BitBlt(back, x, y, cw, ch, base(), x, y, SRCCOPY); }
 static void mark(int i) { stamp[i] = stamp_no; cur[cur_n++] = i; }
@@ -391,7 +393,8 @@ static int cursor_step(int full, RECT *dirty)
     GetClassNameW(WindowFromPoint(p), cls, COUNT(cls));
     int over = !lstrcmpW(cls, L"SysListView32") || !lstrcmpW(cls, L"SHELLDLL_DefView") || !lstrcmpW(cls, L"WorkerW")
             || !lstrcmpW(cls, L"Progman") || !lstrcmpW(cls, L"GlyphscapeWall");  /* bare desktop only */
-    ScreenToClient(wall, &p);
+    if (!lstrcmpW(cls, L"GlyphscapeMain") && preview_point(&p)) over = 1;  /* the app's preview stands in for the desktop */
+    else ScreenToClient(wall, &p);
 
     int moved = over && fabs(p.x - last_x) + fabs(p.y - last_y) >= cw;
     if (moved) {  /* fill the whole path since the last tick, one point per cell */
@@ -715,7 +718,7 @@ typedef struct { RECT r; int id; } Zone;
 typedef struct { float x, y; } PointF;
 static Zone zones[128];
 static int zone_n, hover, pressed, tracking, scroll, active = 1, caret, ticks, dragging, slide_start;
-static RECT term, slider_r;       /* the terminal with the live preview, the columns slider */
+static RECT term, slider_r, shown;  /* the terminal with the live preview, the columns slider, the picture in it */
 static HFONT f_ui, f_small, f_title, f_mono;
 static HICON logo;
 static HDC pdc;                   /* the buffer being painted */
@@ -938,6 +941,7 @@ static void terminal(RECT t)
 
     RECT screen = { in.left + S(4), in.top + S(BAR) + S(4), in.right - S(4), in.bottom - S(BAR) - S(5) };
     int sw = screen.right - screen.left, sh = screen.bottom - screen.top;
+    shown = (RECT){ 0 };
     if (!wall || !W || !H) {
         text(on ? L"Nothing to show yet.\n\nDrop a picture on this window, or use Add image..."
                 : L"The ASCII wallpaper is off.\n\nTick Show ASCII wallpaper to bring it back.",
@@ -945,6 +949,7 @@ static void terminal(RECT t)
         return;
     }
     int w = min(sw, sh * W / H), h = min(sh, w * H / W);
+    shown = rect(screen.left + (sw - w) / 2 - t.left, screen.top + (sh - h) / 2 - t.top, w, h);  /* relative to the terminal */
     SetStretchBltMode(pdc, HALFTONE);
     SetBrushOrgEx(pdc, 0, 0, NULL);
     StretchBlt(pdc, screen.left + (sw - w) / 2, screen.top + (sh - h) / 2, w, h, back ? back : mem, 0, 0, W, H, SRCCOPY);
@@ -1099,6 +1104,20 @@ static void paint_terminal(void)
     DeleteDC(buf);
     DeleteObject(bmp);
     ReleaseDC(main_w, dc);
+}
+
+/* A screen point over the preview, turned into the matching point of the wallpaper. */
+static int preview_point(POINT *p)
+{
+    POINT c = *p;
+    RECT s = shown;
+    if (!main_w || !wall) return 0;
+    ScreenToClient(main_w, &c);
+    OffsetRect(&s, term.left, term.top);
+    if (!PtInRect(&s, c)) return 0;
+    p->x = (c.x - s.left) * W / (s.right - s.left);
+    p->y = (c.y - s.top) * H / (s.bottom - s.top);
+    return 1;
 }
 
 static void slide_to(int x)
