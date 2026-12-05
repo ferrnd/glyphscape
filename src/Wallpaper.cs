@@ -36,6 +36,12 @@ namespace Glyphscape
             }
         }
 
+        public bool Glow
+        {
+            get { return Settings.Glow; }
+            set { Settings.Glow = value; Attach(); }
+        }
+
         public string ImagePath
         {
             get { return imagePath; }
@@ -121,11 +127,14 @@ namespace Glyphscape
             }
             else
             {
+                bool glow = Settings.Glow;
+                if (glow) SetBkMode(memDc, 2); // opaque: TextOut paints the cell with the glow colour
                 fixed (char* chars = art.Chars)
                 {
                     for (int i = 0; i < art.Chars.Length; i++)
                     {
-                        if (chars[i] == ' ') continue;
+                        if (glow) SetBkColor(memDc, art.Glow[i]);
+                        else if (chars[i] == ' ') continue;
                         SetTextColor(memDc, art.Colors[i]);
                         TextOut(memDc, (i % cols) * cw, (i / cols) * ch, chars + i, 1);
                     }

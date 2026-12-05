@@ -25,6 +25,12 @@ namespace Glyphscape
             set { Set("Wallpaper", value ? 1 : 0, RegistryValueKind.DWord); }
         }
 
+        public static bool Glow
+        {
+            get { object v = Get("Glow"); return !(v is int) || (int)v != 0; }
+            set { Set("Glow", value ? 1 : 0, RegistryValueKind.DWord); }
+        }
+
         // null until the user picks an image.
         public static string ImagePath
         {

@@ -8,7 +8,7 @@ namespace Glyphscape
     sealed class Tray : Native, IDisposable
     {
         const uint CallbackMsg = WM_USER + 1;
-        const int CmdQuit = 1, CmdWallpaper = 2, CmdChoose = 3;
+        const int CmdQuit = 1, CmdWallpaper = 2, CmdChoose = 3, CmdGlow = 4;
 
         readonly WndProc proc;   // kept alive so the GC never collects the callback
         readonly uint taskbarCreated;
@@ -72,6 +72,7 @@ namespace Glyphscape
             IntPtr menu = CreatePopupMenu();
             AppendMenu(menu, MF_STRING | (wallpaper.Enabled ? MF_CHECKED : 0), (UIntPtr)CmdWallpaper, "ASCII wallpaper");
             AppendMenu(menu, MF_STRING, (UIntPtr)CmdChoose, "Choose image...");
+            AppendMenu(menu, MF_STRING | (wallpaper.Glow ? MF_CHECKED : 0), (UIntPtr)CmdGlow, "Glow behind characters");
             AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
             AppendMenu(menu, MF_STRING, (UIntPtr)CmdQuit, "Quit");
 
@@ -83,6 +84,7 @@ namespace Glyphscape
 
             if (cmd == CmdQuit) DestroyWindow(hwnd);
             else if (cmd == CmdWallpaper) wallpaper.Enabled = !wallpaper.Enabled;
+            else if (cmd == CmdGlow) wallpaper.Glow = !wallpaper.Glow;
             else if (cmd == CmdChoose)
             {
                 string path = PickImageFile(hwnd);
