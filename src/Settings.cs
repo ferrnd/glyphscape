@@ -44,6 +44,13 @@ namespace Glyphscape
             set { Set("CharSet", value, RegistryValueKind.DWord); }
         }
 
+        // Index into Wallpaper.MotionNames (0 = still).
+        public static int Motion
+        {
+            get { object v = Get("Motion"); return v is int ? (int)v : 0; }
+            set { Set("Motion", value, RegistryValueKind.DWord); }
+        }
+
         // null until the user picks an image.
         public static string ImagePath
         {

@@ -6,13 +6,20 @@ namespace Glyphscape
     // A child window of Explorer's wallpaper layer (WorkerW), so it sits behind the desktop icons.
     // The ASCII image is drawn once into a memory bitmap; after that the window only repaints
     // from it when Windows asks, so a still wallpaper costs no CPU at all.
+    // Motion never redraws the characters: it only moves pieces of that finished image around.
     sealed class Wallpaper : Native, IDisposable
     {
         public static readonly int[] ColumnChoices = { 80, 120, 160, 200, 240, 320 };
+        public static readonly string[] MotionNames = { "Still", "Sway" };
         const string ClassName = "GlyphscapeWallpaper";
+        const uint FrameMs = 83;   // ~12 fps is plenty for a slow wave
+        const int Strip = 3;       // rows of pixels moved together
+        static readonly UIntPtr TimerId = (UIntPtr)1;
 
         readonly WndProc proc;
         IntPtr hwnd, memDc, bitmap, oldBitmap;
+        IntPtr backDc, backBitmap, oldBack; // frame being composed while moving
+        double time;
         int width, height;
         bool enabled;
         string imagePath;
@@ -54,6 +61,12 @@ namespace Glyphscape
             set { Settings.CharSet = value; Attach(); }
         }
 
+        public int Motion
+        {
+            get { return Math.Max(0, Math.Min(MotionNames.Length - 1, Settings.Motion)); }
+            set { Settings.Motion = value; StartMotion(); }
+        }
+
         public string ImagePath
         {
             get { return imagePath; }
@@ -89,6 +102,7 @@ namespace Glyphscape
 
             Draw();
             Present();
+            StartMotion();
 
             // The image decoder is only needed once; hand its memory back.
             GC.Collect();
@@ -98,6 +112,7 @@ namespace Glyphscape
         public void Detach()
         {
             if (hwnd == IntPtr.Zero) return;
+            StopMotion();
             DestroyWindow(hwnd);
             hwnd = IntPtr.Zero;
             SelectObject(memDc, oldBitmap);
@@ -109,6 +124,60 @@ namespace Glyphscape
         public void Dispose()
         {
             Detach();
+        }
+
+        void StartMotion()
+        {
+            StopMotion();
+            if (hwnd == IntPtr.Zero || Motion == 0) return;
+            IntPtr screen = GetDC(hwnd);
+            backDc = CreateCompatibleDC(screen);
+            backBitmap = CreateCompatibleBitmap(screen, width, height);
+            ReleaseDC(hwnd, screen);
+            oldBack = SelectObject(backDc, backBitmap);
+            SetTimer(hwnd, TimerId, FrameMs, IntPtr.Zero);
+        }
+
+        void StopMotion()
+        {
+            if (backDc == IntPtr.Zero) return;
+            KillTimer(hwnd, TimerId);
+            SelectObject(backDc, oldBack);
+            DeleteObject(backBitmap);
+            DeleteDC(backDc);
+            backDc = IntPtr.Zero;
+            Present();
+        }
+
+        // Sway: each strip of rows slides sideways on two slow overlapping waves; whatever slides
+        // off one edge comes back on the other, so no gaps appear.
+        void Sway()
+        {
+            time += FrameMs / 1000.0;
+            double amp = Math.Max(3, width / 300.0);
+            for (int y = 0; y < height; y += Strip)
+            {
+                int dx = (int)Math.Round(amp * Math.Sin(time * 1.3 + y * 0.012)
+                                       + amp * 0.5 * Math.Sin(time * 0.7 + y * 0.031));
+                BitBlt(backDc, dx, y, width, Strip, memDc, 0, y, SRCCOPY);
+                if (dx > 0) BitBlt(backDc, 0, y, dx, Strip, memDc, width - dx, y, SRCCOPY);
+                else if (dx < 0) BitBlt(backDc, width + dx, y, -dx, Strip, memDc, 0, y, SRCCOPY);
+            }
+        }
+
+        // True when a full-screen window (game, video, presentation) covers the monitor.
+        static bool DesktopHidden()
+        {
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            string cls = ClassOf(fg);
+            if (cls == "Progman" || cls == "WorkerW") return false;
+            RECT r;
+            GetWindowRect(fg, out r);
+            var mi = new MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(MONITORINFO)) };
+            GetMonitorInfo(MonitorFromWindow(fg, 2), ref mi);
+            return r.Left <= mi.rcMonitor.Left && r.Top <= mi.rcMonitor.Top
+                && r.Right >= mi.rcMonitor.Right && r.Bottom >= mi.rcMonitor.Bottom;
         }
 
         unsafe void Draw()
@@ -225,6 +294,11 @@ namespace Glyphscape
 
         IntPtr WindowProc(IntPtr h, uint msg, IntPtr w, IntPtr l)
         {
+            if (msg == WM_TIMER)
+            {
+                if (!DesktopHidden()) { Sway(); Present(); } // nobody can see it: spend nothing
+                return IntPtr.Zero;
+            }
             if (msg == WM_ERASEBKGND) return new IntPtr(1);
             if (msg == WM_PAINT) { ValidateRect(h, IntPtr.Zero); Present(); return IntPtr.Zero; }
             return DefWindowProc(h, msg, w, l);
@@ -234,7 +308,7 @@ namespace Glyphscape
         {
             if (hwnd == IntPtr.Zero) return;
             IntPtr dc = GetDC(hwnd);
-            BitBlt(dc, 0, 0, width, height, memDc, 0, 0, SRCCOPY);
+            BitBlt(dc, 0, 0, width, height, backDc != IntPtr.Zero ? backDc : memDc, 0, 0, SRCCOPY);
             ReleaseDC(hwnd, dc);
         }
     }
