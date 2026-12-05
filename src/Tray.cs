@@ -8,7 +8,7 @@ namespace Glyphscape
     sealed class Tray : Native, IDisposable
     {
         const uint CallbackMsg = WM_USER + 1;
-        const int CmdQuit = 1, CmdWallpaper = 2, CmdChoose = 3, CmdGlow = 4, CmdColumnsBase = 100, CmdCharSetBase = 200, CmdMotionBase = 300;
+        const int CmdQuit = 1, CmdWallpaper = 2, CmdChoose = 3, CmdGlow = 4, CmdColumnsBase = 100, CmdCharSetBase = 200, CmdMotionBase = 300, CmdMouseBase = 400;
 
         readonly WndProc proc;   // kept alive so the GC never collects the callback
         readonly uint taskbarCreated;
@@ -93,6 +93,11 @@ namespace Glyphscape
             for (int i = 0; i < Wallpaper.MotionNames.Length; i++)
                 AppendMenu(motion, MF_STRING | (i == wallpaper.Motion ? MF_CHECKED : 0), (UIntPtr)(uint)(CmdMotionBase + i), Wallpaper.MotionNames[i]);
             AppendMenu(menu, MF_POPUP, (UIntPtr)(ulong)motion.ToInt64(), "Motion");
+
+            IntPtr mouse = CreatePopupMenu();
+            for (int i = 0; i < Wallpaper.MouseNames.Length; i++)
+                AppendMenu(mouse, MF_STRING | (i == wallpaper.Mouse ? MF_CHECKED : 0), (UIntPtr)(uint)(CmdMouseBase + i), Wallpaper.MouseNames[i]);
+            AppendMenu(menu, MF_POPUP, (UIntPtr)(ulong)mouse.ToInt64(), "Mouse");
             AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
             AppendMenu(menu, MF_STRING, (UIntPtr)CmdQuit, "Quit");
 
@@ -107,6 +112,8 @@ namespace Glyphscape
             else if (cmd == CmdGlow) wallpaper.Glow = !wallpaper.Glow;
             else if (cmd >= CmdColumnsBase && cmd < CmdColumnsBase + Wallpaper.ColumnChoices.Length)
                 wallpaper.Columns = Wallpaper.ColumnChoices[cmd - CmdColumnsBase];
+            else if (cmd >= CmdMouseBase && cmd < CmdMouseBase + Wallpaper.MouseNames.Length)
+                wallpaper.Mouse = cmd - CmdMouseBase;
             else if (cmd >= CmdMotionBase && cmd < CmdMotionBase + Wallpaper.MotionNames.Length)
                 wallpaper.Motion = cmd - CmdMotionBase;
             else if (cmd >= CmdCharSetBase && cmd < CmdCharSetBase + Converter.SetNames.Length)
