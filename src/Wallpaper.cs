@@ -4,10 +4,12 @@ using System.Text;
 namespace Glyphscape
 {
     // A child window of Explorer's wallpaper layer (WorkerW), so it sits behind the desktop icons.
-    // Frames are drawn with plain GDI text into a memory bitmap, one TextOut per colour per row.
+    // Each glyph is rasterised once with GDI; frames are then built by copying those glyph masks
+    // straight into a pixel buffer, which is far cheaper than asking GDI to draw text every frame.
     sealed class Wallpaper : Native, IDisposable
     {
-        const int Fps = 15;
+        // Frame intervals in ms (15, 12, 10, 8 fps). The app steps down when frames get expensive.
+        static readonly uint[] Intervals = { 66, 83, 100, 125 };
         const int FontHeight = 16;
         const string ClassName = "GlyphscapeWallpaper";
         static readonly UIntPtr TimerId = (UIntPtr)1;
@@ -21,11 +23,14 @@ namespace Glyphscape
         readonly Signals frame = new Signals();
         double stepBudget, lastLevel;
         bool reactive;
-        IntPtr hwnd, memDc, bitmap, oldBitmap, font, oldFont;
+        readonly uint[] pixelColor = new uint[16];
+        readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
+        IntPtr hwnd, memDc, bitmap, oldBitmap, bits;
         int width, height, cellW, cellH;
+        byte[] glyphs; // 95 printable ASCII masks (cellW x cellH alpha each), from ' ' to '~'
         Grid grid;
-        char[] line;
-        double time;
+        double time, load;
+        int quality, sinceChange;
         int current;
         bool enabled;
 
@@ -80,25 +85,17 @@ namespace Glyphscape
                 host, IntPtr.Zero, GetModuleHandle(IntPtr.Zero), IntPtr.Zero);
             if (hwnd == IntPtr.Zero) return;
 
-            IntPtr screen = GetDC(hwnd);
-            memDc = CreateCompatibleDC(screen);
-            bitmap = CreateCompatibleBitmap(screen, width, height);
-            ReleaseDC(hwnd, screen);
+            BuildGlyphs();
+            memDc = CreateCompatibleDC(IntPtr.Zero);
+            bitmap = CreatePixelBuffer(memDc, width, height, out bits);
             oldBitmap = SelectObject(memDc, bitmap);
-            // DEFAULT_CHARSET, ANTIALIASED_QUALITY, FIXED_PITCH
-            font = CreateFont(-FontHeight, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 1, "Consolas");
-            oldFont = SelectObject(memDc, font);
-            SetBkMode(memDc, 1); // transparent
 
-            SIZE cell;
-            GetTextExtentPoint32(memDc, "M", 1, out cell);
-            cellW = Math.Max(1, cell.cx);
-            cellH = Math.Max(1, cell.cy);
             grid = new Grid(width / cellW + 1, height / cellH + 1);
-            line = new char[grid.W];
             Effects[current].Reset(grid, rng);
 
-            SetTimer(hwnd, TimerId, 1000 / Fps, IntPtr.Zero);
+            quality = 0;
+            load = 0;
+            SetTimer(hwnd, TimerId, Intervals[quality], IntPtr.Zero);
         }
 
         public void Detach()
@@ -107,13 +104,48 @@ namespace Glyphscape
             KillTimer(hwnd, TimerId);
             DestroyWindow(hwnd);
             hwnd = IntPtr.Zero;
-            SelectObject(memDc, oldFont);
             SelectObject(memDc, oldBitmap);
-            DeleteObject(font);
             DeleteObject(bitmap);
             DeleteDC(memDc);
             grid = null;
             RestoreDesktop();
+        }
+
+        // Draws every printable ASCII character once, white on black, and keeps its coverage as alpha.
+        unsafe void BuildGlyphs()
+        {
+            IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
+            // DEFAULT_CHARSET, ANTIALIASED_QUALITY, FIXED_PITCH
+            IntPtr font = CreateFont(-FontHeight, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 1, "Consolas");
+            IntPtr oldFont = SelectObject(dc, font);
+            SIZE cell;
+            GetTextExtentPoint32(dc, "M", 1, out cell);
+            cellW = Math.Max(1, cell.cx);
+            cellH = Math.Max(1, cell.cy);
+
+            IntPtr pix;
+            IntPtr bmp = CreatePixelBuffer(dc, cellW, cellH, out pix);
+            IntPtr oldBmp = SelectObject(dc, bmp);
+            SetBkMode(dc, 1);
+            SetTextColor(dc, 0xFFFFFF);
+
+            int size = cellW * cellH;
+            glyphs = new byte[95 * size];
+            uint* src = (uint*)pix;
+            for (int c = 0; c < 95; c++)
+            {
+                PatBlt(dc, 0, 0, cellW, cellH, BLACKNESS);
+                char ch = (char)(32 + c);
+                TextOut(dc, 0, 0, &ch, 1);
+                GdiFlush();
+                for (int i = 0; i < size; i++) glyphs[c * size + i] = (byte)(src[i] >> 8); // green channel
+            }
+
+            SelectObject(dc, oldBmp);
+            SelectObject(dc, oldFont);
+            DeleteObject(bmp);
+            DeleteObject(font);
+            DeleteDC(dc);
         }
 
         public void Dispose()
@@ -174,15 +206,16 @@ namespace Glyphscape
             else s.CopyReactive(Signals.Neutral);
             ReadMouse(s);
 
-            // CPU load sets how many simulation steps happen per frame (some frames get none).
-            stepBudget = Math.Min(stepBudget + s.Speed, 3);
-            bool stepped = false;
-            while (stepBudget >= 1)
+            // At most one simulation step per frame: a busy CPU makes time run faster, never
+            // multiplies the work. Below speed 1 some frames skip the step entirely.
+            clock.Restart();
+            stepBudget += s.Speed;
+            bool stepped = stepBudget >= 1;
+            if (stepped)
             {
-                stepBudget -= 1;
-                time += 1.0 / Fps;
+                time += stepBudget * Intervals[quality] / 1000.0;
+                stepBudget = 0;
                 Effects[current].Step(grid, time, s);
-                stepped = true;
             }
 
             // Redraw only when something changed: a new step or the music fading in or out.
@@ -190,8 +223,24 @@ namespace Glyphscape
             {
                 Render(s.Level);
                 Present();
+                Adapt(clock.Elapsed.TotalMilliseconds);
             }
             lastLevel = s.Level;
+        }
+
+        // Lowers the frame rate when frames take too long for this machine, raises it again when they don't.
+        void Adapt(double ms)
+        {
+            load = load == 0 ? ms : load * 0.9 + ms * 0.1;
+            if (++sinceChange < 30) return;
+            uint interval = Intervals[quality];
+            int next = quality;
+            if (load > interval * 0.3 && quality < Intervals.Length - 1) next++;
+            else if (load < interval * 0.1 && quality > 0) next--;
+            if (next == quality) return;
+            quality = next;
+            sinceChange = 0;
+            SetTimer(hwnd, TimerId, Intervals[quality], IntPtr.Zero);
         }
 
         bool wasDown;
@@ -248,28 +297,49 @@ namespace Glyphscape
 
         unsafe void Render(double level)
         {
-            PatBlt(memDc, 0, 0, width, height, BLACKNESS);
             Brighten(Effects[current].Palette, level);
-            uint[] palette = lit;
             int colorCount = Effects[current].Palette.Length;
-            int w = grid.W, h = grid.H;
+            for (int c = 0; c < colorCount; c++)
+            {
+                uint v = lit[c]; // COLORREF 0x00BBGGRR -> pixel 0x00RRGGBB
+                pixelColor[c] = ((v & 0xFF) << 16) | (v & 0xFF00) | ((v >> 16) & 0xFF);
+            }
+
+            GdiFlush();
+            uint* dst = (uint*)bits;
+            ulong* clear = (ulong*)bits;
+            for (int i = 0, n = width * height / 2; i < n; i++) clear[i] = 0;
+            if ((width * height & 1) != 0) dst[width * height - 1] = 0;
+
+            int w = grid.W, h = grid.H, size = cellW * cellH;
             char[] chars = grid.Chars;
             byte[] colors = grid.Color;
-
-            fixed (char* p = line)
+            fixed (byte* atlas = glyphs)
             {
-                for (int c = 1; c < colorCount; c++)
+                for (int y = 0; y < h; y++)
                 {
-                    SetTextColor(memDc, palette[c]);
-                    for (int y = 0; y < h; y++)
+                    int py = y * cellH, rows = Math.Min(cellH, height - py);
+                    if (rows <= 0) break;
+                    for (int x = 0; x < w; x++)
                     {
-                        int row = y * w, last = -1;
-                        for (int x = 0; x < w; x++)
+                        int i = y * w + x, col = colors[i], g = chars[i] - 32;
+                        if (col == 0 || col >= colorCount || g <= 0 || g >= 95) continue;
+                        int px = x * cellW, cols = Math.Min(cellW, width - px);
+                        if (cols <= 0) continue;
+
+                        uint rgb = pixelColor[col];
+                        uint r = rgb >> 16, gr = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+                        byte* mask = atlas + g * size;
+                        for (int gy = 0; gy < rows; gy++)
                         {
-                            if (colors[row + x] == c) { p[x] = chars[row + x]; last = x; }
-                            else p[x] = ' ';
+                            uint* d = dst + (py + gy) * width + px;
+                            byte* m = mask + gy * cellW;
+                            for (int gx = 0; gx < cols; gx++)
+                            {
+                                uint a = m[gx];
+                                if (a != 0) d[gx] = ((r * a >> 8) << 16) | ((gr * a >> 8) << 8) | (b * a >> 8);
+                            }
                         }
-                        if (last >= 0) TextOut(memDc, 0, y * cellH, p, last + 1);
                     }
                 }
             }
