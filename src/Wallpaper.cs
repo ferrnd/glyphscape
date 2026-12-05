@@ -10,15 +10,19 @@ namespace Glyphscape
     sealed class Wallpaper : Native, IDisposable
     {
         public static readonly int[] ColumnChoices = { 80, 120, 160, 200, 240, 320 };
-        public static readonly string[] MotionNames = { "Still", "Sway" };
+        public static readonly string[] MotionNames = { "Still", "Sway", "Wave", "Wobble", "Breathe", "Glitch" };
         const string ClassName = "GlyphscapeWallpaper";
         const uint FrameMs = 83;   // ~12 fps is plenty for a slow wave
         const int Strip = 3;       // rows of pixels moved together
+        const int ColumnStrip = 8; // columns are slower to move, so they go in wider strips
         static readonly UIntPtr TimerId = (UIntPtr)1;
 
         readonly WndProc proc;
         IntPtr hwnd, memDc, bitmap, oldBitmap;
         IntPtr backDc, backBitmap, oldBack; // frame being composed while moving
+        IntPtr midDc, midBitmap, oldMid;    // extra pass for Wobble
+        readonly Random rng = new Random();
+        int glitchFrames;
         double time;
         int width, height;
         bool enabled;
@@ -130,39 +134,111 @@ namespace Glyphscape
         {
             StopMotion();
             if (hwnd == IntPtr.Zero || Motion == 0) return;
-            IntPtr screen = GetDC(hwnd);
-            backDc = CreateCompatibleDC(screen);
-            backBitmap = CreateCompatibleBitmap(screen, width, height);
-            ReleaseDC(hwnd, screen);
-            oldBack = SelectObject(backDc, backBitmap);
+            backDc = NewBuffer(out backBitmap, out oldBack);
+            if (Motion == 3) midDc = NewBuffer(out midBitmap, out oldMid); // Wobble works in two passes
+            SetStretchBltMode(backDc, 3); // COLORONCOLOR: plain pixel copies when stretching
+            BitBlt(backDc, 0, 0, width, height, memDc, 0, 0, SRCCOPY);
             SetTimer(hwnd, TimerId, FrameMs, IntPtr.Zero);
+        }
+
+        IntPtr NewBuffer(out IntPtr bmp, out IntPtr old)
+        {
+            IntPtr screen = GetDC(hwnd);
+            IntPtr dc = CreateCompatibleDC(screen);
+            bmp = CreateCompatibleBitmap(screen, width, height);
+            ReleaseDC(hwnd, screen);
+            old = SelectObject(dc, bmp);
+            return dc;
+        }
+
+        static void FreeBuffer(ref IntPtr dc, IntPtr bmp, IntPtr old)
+        {
+            if (dc == IntPtr.Zero) return;
+            SelectObject(dc, old);
+            DeleteObject(bmp);
+            DeleteDC(dc);
+            dc = IntPtr.Zero;
         }
 
         void StopMotion()
         {
             if (backDc == IntPtr.Zero) return;
             KillTimer(hwnd, TimerId);
-            SelectObject(backDc, oldBack);
-            DeleteObject(backBitmap);
-            DeleteDC(backDc);
-            backDc = IntPtr.Zero;
+            FreeBuffer(ref backDc, backBitmap, oldBack);
+            FreeBuffer(ref midDc, midBitmap, oldMid);
             Present();
         }
 
-        // Sway: each strip of rows slides sideways on two slow overlapping waves; the gap it leaves
-        // at the edge is filled by stretching the edge's last column of pixels, so colours continue.
-        void Sway()
+        // Builds the next frame in backDc. Returns false when nothing changed (no repaint needed).
+        bool Animate()
         {
             time += FrameMs / 1000.0;
             double amp = Math.Max(3, width / 300.0);
+            switch (Motion)
+            {
+                case 1: ShiftRows(backDc, memDc, amp); return true;
+                case 2: ShiftColumns(backDc, memDc, amp); return true;
+                case 3: ShiftRows(midDc, memDc, amp * 0.8); ShiftColumns(backDc, midDc, amp * 0.8); return true;
+                case 4: Breathe(); return true;
+                case 5: return Glitch();
+            }
+            return false;
+        }
+
+        // Each strip of rows slides sideways on two slow overlapping waves; the gap it leaves at the
+        // edge is filled by stretching that edge's last column of pixels, so colours continue.
+        void ShiftRows(IntPtr dst, IntPtr src, double amp)
+        {
             for (int y = 0; y < height; y += Strip)
             {
                 int dx = (int)Math.Round(amp * Math.Sin(time * 1.3 + y * 0.012)
                                        + amp * 0.5 * Math.Sin(time * 0.7 + y * 0.031));
-                BitBlt(backDc, dx, y, width, Strip, memDc, 0, y, SRCCOPY);
-                if (dx > 0) StretchBlt(backDc, 0, y, dx, Strip, memDc, 0, y, 1, Strip, SRCCOPY);
-                else if (dx < 0) StretchBlt(backDc, width + dx, y, -dx, Strip, memDc, width - 1, y, 1, Strip, SRCCOPY);
+                BitBlt(dst, dx, y, width, Strip, src, 0, y, SRCCOPY);
+                if (dx > 0) StretchBlt(dst, 0, y, dx, Strip, src, 0, y, 1, Strip, SRCCOPY);
+                else if (dx < 0) StretchBlt(dst, width + dx, y, -dx, Strip, src, width - 1, y, 1, Strip, SRCCOPY);
             }
+        }
+
+        // Same idea vertically: columns bob up and down.
+        void ShiftColumns(IntPtr dst, IntPtr src, double amp)
+        {
+            for (int x = 0; x < width; x += ColumnStrip)
+            {
+                int dy = (int)Math.Round(amp * Math.Sin(time * 1.1 + x * 0.009)
+                                       + amp * 0.5 * Math.Sin(time * 0.6 + x * 0.023));
+                BitBlt(dst, x, dy, ColumnStrip, height, src, x, 0, SRCCOPY);
+                if (dy > 0) StretchBlt(dst, x, 0, ColumnStrip, dy, src, x, 0, ColumnStrip, 1, SRCCOPY);
+                else if (dy < 0) StretchBlt(dst, x, height + dy, ColumnStrip, -dy, src, x, height - 1, ColumnStrip, 1, SRCCOPY);
+            }
+        }
+
+        // A slow zoom in and out around the centre, like the image is breathing.
+        void Breathe()
+        {
+            double zoom = 1 + 0.03 * (0.5 - 0.5 * Math.Cos(time * 0.5));
+            int sw = (int)(width / zoom), sh = (int)(height / zoom);
+            StretchBlt(backDc, 0, 0, width, height, memDc, (width - sw) / 2, (height - sh) / 2, sw, sh, SRCCOPY);
+        }
+
+        // Mostly still; now and then a few bands of the image jump sideways for a moment.
+        bool Glitch()
+        {
+            if (glitchFrames > 0)
+            {
+                if (--glitchFrames == 0) { BitBlt(backDc, 0, 0, width, height, memDc, 0, 0, SRCCOPY); return true; }
+                return false;
+            }
+            if (rng.Next(25) != 0) return false; // about every two seconds
+            BitBlt(backDc, 0, 0, width, height, memDc, 0, 0, SRCCOPY);
+            for (int n = 1 + rng.Next(4); n > 0; n--)
+            {
+                int y = rng.Next(height), h = 4 + rng.Next(40), dx = (rng.Next(2) == 0 ? -1 : 1) * (10 + rng.Next(60));
+                BitBlt(backDc, dx, y, width, h, memDc, 0, y, SRCCOPY);
+                if (dx > 0) StretchBlt(backDc, 0, y, dx, h, memDc, 0, y, 1, h, SRCCOPY);
+                else StretchBlt(backDc, width + dx, y, -dx, h, memDc, width - 1, y, 1, h, SRCCOPY);
+            }
+            glitchFrames = 2 + rng.Next(3);
+            return true;
         }
 
         // True when a full-screen window (game, video, presentation) covers the monitor.
@@ -296,7 +372,7 @@ namespace Glyphscape
         {
             if (msg == WM_TIMER)
             {
-                if (!DesktopHidden()) { Sway(); Present(); } // nobody can see it: spend nothing
+                if (!DesktopHidden() && Animate()) Present(); // nobody can see it: spend nothing
                 return IntPtr.Zero;
             }
             if (msg == WM_ERASEBKGND) return new IntPtr(1);
