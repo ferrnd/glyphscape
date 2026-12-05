@@ -34,22 +34,19 @@ int WINAPI GdipDeleteGraphics(void *graphics);
 int WINAPI GdipDisposeImage(void *image);
 /* ...and to draw the app window's antialiased shapes. */
 int WINAPI GdipSetSmoothingMode(void *graphics, int mode);
-int WINAPI GdipCreateSolidFill(DWORD argb, void **brush);
 int WINAPI GdipDeleteBrush(void *brush);
 int WINAPI GdipCreatePen1(DWORD argb, float width, int unit, void **pen);
-int WINAPI GdipSetPenDashStyle(void *pen, int style);
 int WINAPI GdipDeletePen(void *pen);
 int WINAPI GdipCreatePath(int fill_mode, void **path);
 int WINAPI GdipAddPathArc(void *path, float x, float y, float w, float h, float start, float sweep);
-int WINAPI GdipAddPathRectangle(void *path, float x, float y, float w, float h);
 int WINAPI GdipClosePathFigure(void *path);
 int WINAPI GdipDeletePath(void *path);
 int WINAPI GdipFillPath(void *graphics, void *brush, void *path);
 int WINAPI GdipDrawPath(void *graphics, void *pen, void *path);
-int WINAPI GdipFillEllipse(void *graphics, void *brush, float x, float y, float w, float h);
-int WINAPI GdipDrawLine(void *graphics, void *pen, float x1, float y1, float x2, float y2);
-int WINAPI GdipSetClipRectI(void *graphics, int x, int y, int w, int h, int mode);
-int WINAPI GdipResetClip(void *graphics);
+int WINAPI GdipAddPathEllipse(void *path, float x, float y, float w, float h);
+int WINAPI GdipAddPathLine(void *path, float x1, float y1, float x2, float y2);
+int WINAPI GdipAddPathPolygon(void *path, const void *points, int n);
+int WINAPI GdipCreateLineBrushI(const POINT *a, const POINT *b, DWORD c1, DWORD c2, int wrap, void **brush);
 
 /* ---- options ---------------------------------------------------------------------------- */
 
@@ -650,7 +647,7 @@ static void load_library(void)
     do {
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
         lib_path(path, fd.cFileName);
-        HBITMAP bmp = thumbnail(path, S(164), S(100));
+        HBITMAP bmp = thumbnail(path, S(112), S(70));
         if (!bmp) continue;  /* not an image */
         Item *grown = realloc(items, (item_n + 1) * sizeof *items);
         if (!grown) { DeleteObject(bmp); break; }
@@ -703,25 +700,35 @@ static void set_autostart(int yes)
     RegSetKeyValueW(HKEY_CURRENT_USER, RUN, L"Glyphscape", REG_SZ, cmd, (lstrlenW(cmd) + 1) * sizeof(WCHAR));
 }
 
-/* ---- main window: drawn by hand, dark, one accent colour -------------------------------- */
+/* ---- main window: the Windows XP (Luna) look in black, as in ASCII Video Studio ---------- */
 
-/* Colours as 0xRRGGBB. */
-enum { C_BG = 0x0D0F13, C_PANEL = 0x15181E, C_CARD = 0x1A1E26, C_CARD_HOVER = 0x232835, C_FIELD = 0x0F1217,
-       C_HOVER = 0x262B37, C_BORDER = 0x2A303C, C_TEXT = 0xECEEF3, C_SOFT = 0xB8BDC9, C_DIM = 0x7C8394,
-       C_ACCENT = 0x6EF0A0, C_ACCENT_HI = 0x9AF7BD, C_RED = 0xE5484D };
+/* Colours as 0xRRGGBB, the same palette as ASCII Video Studio. */
+enum { FACE = 0x181818, EDGE = 0x3A3A3A, GROUP_EDGE = 0x464646, LEGEND = 0x78AAFF, FIELD_EDGE = 0x5A5A5A,
+       CONTROL_EDGE = 0x8C8C8C, SELECT = 0x316AC5, HOT = 0xF8B330, FORE = 0xE8E8E8, FIELD = 0x0A0A0A,
+       FRAME = 0x121212, FRAME_INACTIVE = 0x3C3C3C, DISABLED = 0x646464, GREEN = 0x33FF33, DIM_GREEN = 0x1C9C1C,
+       LINE_GREEN = 0x0A3A0A };
 
 /* Everything clickable is registered while painting; the mouse is tested against that list. */
-enum { Z_CLOSE = 1, Z_MIN, Z_ADD, Z_ON, Z_GLOW, Z_START, Z_CARD = 1000, Z_REMOVE = 2000, Z_SEG = 3000 };
-enum { TITLE_H = 48, CARD_W = 176, CARD_H = 140, GAP = 16 };
+enum { Z_CLOSE = 1, Z_MIN, Z_ADD, Z_REMOVE, Z_ON, Z_GLOW, Z_START, Z_SLIDER, Z_CARD = 1000, Z_RADIO = 3000 };
+enum { BORDER = 4, TITLE_H = 30, STATUS_H = 22, BAR = 17, CELL_W = 128, CELL_H = 100, WIN_W = 880, WIN_H = 580 };
 typedef struct { RECT r; int id; } Zone;
+typedef struct { float x, y; } PointF;
 static Zone zones[128];
-static int zone_n, hover, pressed, tracking, scroll;
-static RECT preview;
-static HFONT f_body, f_small, f_label, f_head, f_brand, f_big;
+static int zone_n, hover, pressed, tracking, scroll, active = 1, caret, ticks, dragging, slide_start;
+static RECT term, slider_r;       /* the terminal with the live preview, the columns slider */
+static HFONT f_ui, f_small, f_title, f_mono;
 static HICON logo;
-static void *gg;  /* GDI+ graphics of the frame being painted, for antialiased shapes */
+static HDC pdc;                   /* the buffer being painted */
+static void *gg;                  /* GDI+ on that buffer, for antialiased shapes */
 
 static COLORREF cr(DWORD c) { return RGB(c >> 16 & 255, c >> 8 & 255, c & 255); }
+static RECT rect(int x, int y, int w, int h) { return (RECT){ x, y, x + w, y + h }; }
+static DWORD mix(DWORD a, DWORD b, double t)
+{
+    DWORD m = 0;
+    for (int s = 0; s <= 16; s += 8) m |= (DWORD)(int)((a >> s & 255) + ((int)(b >> s & 255) - (int)(a >> s & 255)) * t) << s;
+    return m;
+}
 static int zone(RECT r, int id)
 {
     if (zone_n < COUNT(zones)) zones[zone_n++] = (Zone){ r, id };
@@ -734,270 +741,372 @@ static int hit(int x, int y)
     return 0;
 }
 
-static void round_path(void *p, RECT r, float rad)
+/* GDI: flat fills, lines and text. */
+static void fill(RECT r, DWORD c) { HBRUSH b = CreateSolidBrush(cr(c)); FillRect(pdc, &r, b); DeleteObject(b); }
+static void outline(RECT r, DWORD c) { HBRUSH b = CreateSolidBrush(cr(c)); FrameRect(pdc, &r, b); DeleteObject(b); }
+static void hline(int x1, int x2, int y, DWORD c) { fill((RECT){ x1, y, x2, y + 1 }, c); }
+static void vline(int x, int y1, int y2, DWORD c) { fill((RECT){ x, y1, x + 1, y2 }, c); }
+static void text(const WCHAR *s, RECT r, HFONT f, DWORD c, UINT fmt)
 {
+    SelectObject(pdc, f);
+    SetTextColor(pdc, cr(c));
+    DrawTextW(pdc, s, -1, &r, fmt | DT_NOPREFIX);
+}
+static int text_w(const WCHAR *s, HFONT f) { SIZE z; SelectObject(pdc, f); GetTextExtentPoint32W(pdc, s, lstrlenW(s), &z); return z.cx; }
+/* A vertical gradient through several colours, one row at a time. */
+static void vgrad(RECT r, const DWORD *c, const float *stop, int n)
+{
+    int h = r.bottom - r.top;
+    for (int y = 0; y < h; y++) {
+        float k = h > 1 ? (float)y / (h - 1) : 0;
+        int i = 0;
+        while (i < n - 2 && k > stop[i + 1]) i++;
+        double t = (k - stop[i]) / (stop[i + 1] - stop[i]);
+        hline(r.left, r.right, r.top + y, mix(c[i], c[i + 1], t < 0 ? 0 : t > 1 ? 1 : t));
+    }
+}
+
+/* GDI+: antialiased shapes. Each helper consumes the path it is given. */
+static void *new_path(void) { void *p; GdipCreatePath(0, &p); return p; }
+static void *round_path(RECT r, float rad)
+{
+    void *p = new_path();
     float x = r.left, y = r.top, w = r.right - r.left, h = r.bottom - r.top, d = 2 * rad;
     GdipAddPathArc(p, x, y, d, d, 180, 90);
     GdipAddPathArc(p, x + w - d, y, d, d, 270, 90);
     GdipAddPathArc(p, x + w - d, y + h - d, d, d, 0, 90);
     GdipAddPathArc(p, x, y + h - d, d, d, 90, 90);
     GdipClosePathFigure(p);
+    return p;
 }
-static void fill_path(void *p, DWORD c)
+static void *ellipse(RECT r) { void *p = new_path(); GdipAddPathEllipse(p, r.left, r.top, r.right - r.left, r.bottom - r.top); return p; }
+/* Gradient from the top-left corner of r to its bottom (diagonal: bottom-right). */
+static void grad_path(void *p, RECT r, DWORD top, DWORD bottom, int diagonal)
 {
-    void *b;
-    GdipCreateSolidFill(0xFF000000 | c, &b);
-    GdipFillPath(gg, b, p);
-    GdipDeleteBrush(b);
+    POINT a = { r.left, r.top - 1 }, b = { diagonal ? r.right : r.left, r.bottom + 1 };
+    void *br;
+    GdipCreateLineBrushI(&a, &b, 0xFF000000 | top, 0xFF000000 | bottom, 0, &br);
+    GdipFillPath(gg, br, p);
+    GdipDeleteBrush(br);
     GdipDeletePath(p);
 }
-static void fill_round(RECT r, int rad, DWORD c) { void *p; GdipCreatePath(0, &p); round_path(p, r, rad); fill_path(p, c); }
-static void stroke_round(RECT r, int rad, DWORD c, int width, int dashed)
+static void stroke_path(void *p, DWORD c, float width)
 {
-    void *p, *pen;
-    InflateRect(&r, -width / 2, -width / 2);
-    GdipCreatePath(0, &p);
-    round_path(p, r, rad);
+    void *pen;
     GdipCreatePen1(0xFF000000 | c, width, 2, &pen);
-    if (dashed) GdipSetPenDashStyle(pen, 1);
     GdipDrawPath(gg, pen, p);
     GdipDeletePen(pen);
     GdipDeletePath(p);
 }
-/* Paints the corners outside a rounded rectangle, to round off a picture drawn there. */
-static void round_corners(RECT r, int rad, DWORD c)
+static void stroke_lines(const PointF *pts, int n, DWORD c, float width)
 {
-    void *p;
-    GdipCreatePath(0, &p);
-    GdipAddPathRectangle(p, r.left, r.top, r.right - r.left, r.bottom - r.top);
-    round_path(p, r, rad);
-    fill_path(p, c);
-}
-static void line(float x1, float y1, float x2, float y2, DWORD c)
-{
-    void *pen;
-    GdipCreatePen1(0xFF000000 | c, S(10) / 8.0f, 2, &pen);
-    GdipDrawLine(gg, pen, x1, y1, x2, y2);
-    GdipDeletePen(pen);
-}
-static void text(HDC dc, const WCHAR *s, RECT r, HFONT f, DWORD c, UINT fmt)
-{
-    SelectObject(dc, f);
-    SetTextColor(dc, cr(c));
-    DrawTextW(dc, s, -1, &r, fmt | DT_NOPREFIX);
-}
-static RECT rect(int x, int y, int w, int h) { return (RECT){ x, y, x + w, y + h }; }
-
-static void label(HDC dc, const WCHAR *s, int x, int y, int w)
-{
-    SetTextCharacterExtra(dc, S(1));
-    text(dc, s, rect(x, y, w, S(16)), f_label, C_DIM, DT_SINGLELINE);
-    SetTextCharacterExtra(dc, 0);
+    void *p = new_path();
+    for (int i = 0; i + 1 < n; i++) GdipAddPathLine(p, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y);
+    stroke_path(p, c, width);
 }
 
-/* A row of buttons where one is chosen; returns the y below it. */
-static int segmented(HDC dc, int x, int y, int w, int group, const WCHAR **names, int n, int per_row, int value)
+/* ---- controls --------------------------------------------------------------------------- */
+
+static void group(RECT r, const WCHAR *caption)
 {
-    int pad = S(3), bh = S(30), rows_ = (n + per_row - 1) / per_row, bw = (w - 2 * pad - (per_row - 1) * pad) / per_row;
-    RECT box = rect(x, y, w, 2 * pad + rows_ * bh + (rows_ - 1) * pad);
-    fill_round(box, S(8), C_FIELD);
-    for (int i = 0; i < n; i++) {
-        RECT r = rect(x + pad + i % per_row * (bw + pad), y + pad + i / per_row * (bh + pad), bw, bh);
-        int hov = zone(r, Z_SEG + group * 16 + i);
-        if (i == value) fill_round(r, S(6), hov ? C_ACCENT_HI : C_ACCENT);
-        else if (hov) fill_round(r, S(6), C_HOVER);
-        text(dc, names[i], r, f_body, i == value ? C_BG : hov ? C_TEXT : C_SOFT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    int w = text_w(caption, f_ui);
+    stroke_path(round_path(rect(r.left, r.top + S(6), r.right - r.left - 1, r.bottom - r.top - S(7)), S(3)), GROUP_EDGE, 1);
+    fill(rect(r.left + S(6), r.top, w + S(2), S(14)), FACE);
+    text(caption, rect(r.left + S(7), r.top, w + S(2), S(14)), f_ui, LEGEND, DT_SINGLELINE);
+}
+
+static void button(RECT r, const WCHAR *label, int id, int enabled)
+{
+    int hov = enabled && zone(r, id), down = hov && pressed == id;
+    grad_path(round_path(r, S(3)), r, down ? 0x1E1E1E : 0x505050, down ? 0x333333 : 0x262626, 0);
+    if (hov && !down) {  /* the orange hot-track bevel */
+        RECT b = r;
+        InflateRect(&b, -1, -1);
+        hline(b.left + 1, b.right - 1, b.top, 0xFFF0CF);
+        vline(b.left, b.top + 1, b.bottom - 1, 0xF9B33C);
+        vline(b.right - 1, b.top + 1, b.bottom - 1, 0xF9B33C);
+        hline(b.left + 1, b.right - 1, b.top + 1, 0xF9B33C);
+        hline(b.left + 1, b.right - 1, b.bottom - 1, 0xE59700);
+        hline(b.left + 1, b.right - 1, b.bottom - 2, 0xE59700);
     }
-    return box.bottom;
+    stroke_path(round_path(rect(r.left, r.top, r.right - r.left - 1, r.bottom - r.top - 1), S(3)), enabled ? 0 : 0x3A3A3A, 1);
+    text(label, r, f_ui, enabled ? FORE : DISABLED, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
-/* A label with an on/off switch on the right; the whole row is clickable. */
-static int toggle(HDC dc, int x, int y, int w, const WCHAR *title, const WCHAR *sub, int id, int value)
+/* A check box, or a radio button. */
+static void check(int x, int y, int w, const WCHAR *label, int id, int on_, int radio)
 {
-    RECT row = rect(x, y, w, S(40));
-    int hov = zone(row, id);
-    text(dc, title, rect(x, y + S(2), w - S(50), S(20)), f_body, C_TEXT, DT_SINGLELINE);
-    text(dc, sub, rect(x, y + S(21), w - S(50), S(18)), f_small, C_DIM, DT_SINGLELINE | DT_END_ELLIPSIS);
-    RECT track = rect(x + w - S(40), y + S(9), S(40), S(22));
-    fill_round(track, S(11), value ? (hov ? C_ACCENT_HI : C_ACCENT) : (hov ? C_HOVER : C_BORDER));
-    void *b;
-    GdipCreateSolidFill(0xFF000000 | (value ? C_BG : C_SOFT), &b);
-    GdipFillEllipse(gg, b, value ? track.right - S(19) : track.left + S(3), track.top + S(3), S(16), S(16));
-    GdipDeleteBrush(b);
-    return row.bottom;
+    RECT row = rect(x, y, w, S(17)), box = rect(x, y + S(2), S(12), S(12));
+    int hov = zone(row, id), down = hov && pressed == id;
+    float bx = box.left, by = box.top, u = S(12) / 12.0f;
+    grad_path(radio ? ellipse(box) : round_path(box, 0.01f), box, down ? 0x111111 : 0x1A1A1A, down ? 0x202020 : 0x3A3A3A, 1);
+    if (hov) stroke_path(radio ? ellipse(rect(box.left + S(2), box.top + S(2), S(8), S(8)))
+                               : round_path(rect(box.left + S(2), box.top + S(2), S(8), S(8)), 0.01f), HOT, 2 * u);
+    stroke_path(radio ? ellipse(box) : round_path(box, 0.01f), CONTROL_EDGE, u);
+    if (on_ && radio) grad_path(ellipse(rect(box.left + S(3), box.top + S(3), S(6), S(6))), rect(box.left + S(3), box.top + S(3), S(6), S(6)), 0x55D551, 0x098E09, 1);
+    if (on_ && !radio) {
+        PointF tick[] = { { bx + 3 * u, by + 6 * u }, { bx + 5 * u, by + 8 * u }, { bx + 9 * u, by + 3 * u } };
+        stroke_lines(tick, 3, 0x21A121, 2 * u);
+    }
+    text(label, rect(x + S(17), y, w - S(17), S(17)), f_ui, FORE, DT_VCENTER | DT_SINGLELINE);
 }
 
-static void title_bar(HDC dc, int w)
+static int slider_x(int v) { return slider_r.left + S(5) + v * (slider_r.right - slider_r.left - S(11)) / (COUNT(COLUMNS) - 1); }
+
+/* The XP trackbar: a sunken track, ticks, and a thumb pointing down. */
+static void slider(RECT r)
 {
-    DrawIconEx(dc, S(20), (S(TITLE_H) - S(20)) / 2, logo, S(20), S(20), 0, NULL, DI_NORMAL);
-    text(dc, L"glyphscape", rect(S(44), 0, S(140), S(TITLE_H)), f_brand, C_TEXT, DT_SINGLELINE | DT_VCENTER);
-    RECT min_r = rect(w - S(92), 0, S(46), S(TITLE_H)), close_r = rect(w - S(46), 0, S(46), S(TITLE_H));
-    if (zone(min_r, Z_MIN)) { void *p; GdipCreatePath(0, &p); GdipAddPathRectangle(p, min_r.left, 0, S(46), S(TITLE_H)); fill_path(p, C_HOVER); }
-    if (zone(close_r, Z_CLOSE)) { void *p; GdipCreatePath(0, &p); GdipAddPathRectangle(p, close_r.left, 0, S(46), S(TITLE_H)); fill_path(p, C_RED); }
-    float cx = min_r.left + S(23), cy = S(TITLE_H) / 2.0f, k = S(5);
-    line(cx - k, cy, cx + k, cy, C_SOFT);
-    cx = close_r.left + S(23);
-    line(cx - k, cy - k, cx + k, cy + k, hover == Z_CLOSE ? 0xFFFFFF : C_SOFT);
-    line(cx - k, cy + k, cx + k, cy - k, hover == Z_CLOSE ? 0xFFFFFF : C_SOFT);
+    slider_r = r;
+    int hov = zone(r, Z_SLIDER) || dragging, cy = (r.top + r.bottom) / 2;
+    RECT t = rect(r.left + S(2), cy - S(2), r.right - r.left - S(5), S(3));
+    fill(t, FIELD);
+    hline(t.left, t.right, t.top, 0);
+    vline(t.left, t.top, t.bottom, 0);
+    hline(t.left, t.right + 1, t.bottom, 0x4A4A4A);
+    vline(t.right, t.top, t.bottom, 0x4A4A4A);
+    for (int i = 0; i < COUNT(COLUMNS); i++) vline(slider_x(i), cy + S(10), cy + S(13), FIELD_EDGE);
+    float x = slider_x(columns), top = cy - S(9), u = S(10) / 10.0f;
+    PointF pts[] = { { x - 5 * u, top }, { x + 5 * u, top }, { x + 5 * u, top + 13 * u }, { x, top + 18 * u }, { x - 5 * u, top + 13 * u } };
+    void *p = new_path();
+    GdipAddPathPolygon(p, pts, 5);
+    grad_path(p, rect(x - 5 * u, top, 11 * u, 19 * u), 0x6A6A6A, 0x383838, 0);
+    PointF accent[] = { { x - 4 * u, top + 13 * u }, { x, top + 17 * u }, { x + 4 * u, top + 13 * u } };
+    stroke_lines(accent, 3, hov ? 0xFAC360 : 0x21A121, 2 * u);
+    p = new_path();
+    GdipAddPathPolygon(p, pts, 5);
+    stroke_path(p, 0x0A0A0A, u);
 }
 
-static void empty_state(HDC dc, RECT v)
+static void caption_button(RECT r, int id)
 {
-    int hov = zone(v, Z_ADD), cy = (v.top + v.bottom) / 2;
-    fill_round(v, S(14), hov ? C_CARD : C_PANEL);
-    stroke_round(v, S(14), hov ? C_ACCENT : C_BORDER, S(2), 1);
-    text(dc, L"+", rect(v.left, cy - S(86), v.right - v.left, S(60)), f_big, C_ACCENT, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
-    text(dc, L"Add your first image", rect(v.left, cy - S(20), v.right - v.left, S(30)), f_head, C_TEXT, DT_CENTER | DT_SINGLELINE);
-    text(dc, L"Drop pictures here, or click to browse", rect(v.left, cy + S(14), v.right - v.left, S(20)), f_body, C_SOFT, DT_CENTER | DT_SINGLELINE);
-    text(dc, L"JPG  \x00B7  PNG  \x00B7  BMP  \x00B7  GIF", rect(v.left, cy + S(40), v.right - v.left, S(18)), f_small, C_DIM, DT_CENTER | DT_SINGLELINE);
+    int hov = zone(r, id), down = hov && pressed == id;
+    DWORD top = id == Z_CLOSE ? 0xE5795E : 0x5A5A5A, bottom = id == Z_CLOSE ? 0xC23A1A : 0x1E1E1E, swap;
+    if (!active) { top = 0x4A4A4A; bottom = 0x333333; }
+    if (down) { swap = top; top = bottom; bottom = swap; }
+    else if (hov) { top = mix(top, 0xFFFFFF, .25); bottom = mix(bottom, 0xFFFFFF, .25); }
+    grad_path(round_path(r, S(3)), r, top, bottom, 1);
+    stroke_path(round_path(rect(r.left, r.top, r.right - r.left - 1, r.bottom - r.top - 1), S(3)), 0xFFFFFF, 1);
+    if (id == Z_MIN) { fill(rect(r.left + S(5), r.bottom - S(7), S(7), S(3)), 0xFFFFFF); return; }
+    float cx = (r.left + r.right) / 2.0f, cy = (r.top + r.bottom) / 2.0f, k = S(4);
+    PointF a[] = { { cx - k, cy - k }, { cx + k, cy + k } }, b[] = { { cx + k, cy - k }, { cx - k, cy + k } };
+    stroke_lines(a, 2, 0xFFFFFF, S(2));
+    stroke_lines(b, 2, 0xFFFFFF, S(2));
 }
 
-static void gallery(HDC dc, RECT v)
+static void title_bar(int w)
 {
-    if (!item_n) { empty_state(dc, v); return; }
-    int per = 3, rows_ = (item_n + per - 1) / per, vh = v.bottom - v.top;
-    int content = rows_ * S(CARD_H) + (rows_ - 1) * S(GAP), max_scroll = max(0, content - vh);
+    static const DWORD lit[] = { 0x6A6A6A, 0x3A3A3A, 0x1A1A1A, 0x0A0A0A, 0x000000 }, dim[] = { 0x5A5A5A, 0x444444, 0x383838, 0x333333, 0x2A2A2A };
+    static const float stops[] = { 0, .1f, .45f, .88f, 1 };
+    vgrad(rect(0, 0, w, S(TITLE_H)), active ? lit : dim, stops, 5);
+    DrawIconEx(pdc, S(7), (S(TITLE_H) - S(16)) / 2, logo, S(16), S(16), 0, NULL, DI_NORMAL);
+    RECT r = rect(S(28), 0, w - S(110), S(TITLE_H)), shadow = rect(S(29), 1, w - S(110), S(TITLE_H));
+    if (active) text(L"Glyphscape", shadow, f_title, 0, DT_VCENTER | DT_SINGLELINE);
+    text(L"Glyphscape", r, f_title, active ? 0xFFFFFF : 0x9A9A9A, DT_VCENTER | DT_SINGLELINE);
+    caption_button(rect(w - S(5) - S(46) + S(2), S(5), S(21), S(21)), Z_MIN);
+    caption_button(rect(w - S(5) - S(23) + S(2), S(5), S(21), S(21)), Z_CLOSE);
+}
+
+/* ---- panels ----------------------------------------------------------------------------- */
+
+static void lower(WCHAR *dst, const WCHAR *src) { lstrcpyW(dst, src); CharLowerW(dst); }
+
+/* A black terminal: a command line on top, the wallpaper as it is right now, a status line below. */
+static void terminal(RECT t)
+{
+    WCHAR line[MAX_PATH + 160], chars_[16], motion_[16], cursor_[16], size[32] = L"";
+    const WCHAR *name = wcsrchr(image, L'\\');
+    fill(t, 0);
+    hline(t.left, t.right, t.top, 0x808080);
+    vline(t.left, t.top, t.bottom, 0x808080);
+    hline(t.left, t.right, t.bottom - 1, 0xFFFFFF);
+    vline(t.right - 1, t.top, t.bottom, 0xFFFFFF);
+    RECT in = { t.left + 2, t.top + 2, t.right - 2, t.bottom - 2 };
+    RECT top = rect(in.left + S(5), in.top, in.right - in.left - S(10), S(BAR)), bottom = rect(in.left + S(5), in.bottom - S(BAR), in.right - in.left - S(10), S(BAR));
+    lower(chars_, SET_NAMES[charset]);
+    lower(motion_, MOTIONS[motion]);
+    lower(cursor_, MOUSES[mouse]);
+    if (image[0])
+        wsprintfW(line, L"C:\\> glyphscape \"%s\" --cols %d --chars %s --motion %s --cursor %s%s%s", name ? name + 1 : image,
+                  COLUMNS[columns], chars_, motion_, cursor_, glow ? L" --glow" : L"", caret ? L"_" : L" ");
+    else wsprintfW(line, L"C:\\> glyphscape%s", caret ? L"_" : L" ");
+    text(line, top, f_mono, GREEN, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    text(!wall ? L"[ OFF ]" : motion || mouse ? L"[ LIVE ]" : L"[ STILL ]", bottom, f_mono, DIM_GREEN, DT_VCENTER | DT_SINGLELINE);
+    if (wall && chars) wsprintfW(size, L"%dx%d cells", cols, rows);
+    text(size, bottom, f_mono, DIM_GREEN, DT_VCENTER | DT_SINGLELINE | DT_RIGHT);
+    hline(in.left, in.right, in.top + S(BAR), LINE_GREEN);
+    hline(in.left, in.right, in.bottom - S(BAR) - 1, LINE_GREEN);
+
+    RECT screen = { in.left + S(4), in.top + S(BAR) + S(4), in.right - S(4), in.bottom - S(BAR) - S(5) };
+    int sw = screen.right - screen.left, sh = screen.bottom - screen.top;
+    if (!wall || !W || !H) {
+        text(on ? L"Nothing to show yet.\n\nDrop a picture on this window, or use Add image..."
+                : L"The ASCII wallpaper is off.\n\nTick Show ASCII wallpaper to bring it back.",
+             rect(screen.left, screen.top + sh / 2 - S(24), sw, S(60)), f_mono, GREEN, DT_CENTER | DT_WORDBREAK);
+        return;
+    }
+    int w = min(sw, sh * W / H), h = min(sh, w * H / W);
+    SetStretchBltMode(pdc, HALFTONE);
+    SetBrushOrgEx(pdc, 0, 0, NULL);
+    StretchBlt(pdc, screen.left + (sw - w) / 2, screen.top + (sh - h) / 2, w, h, back ? back : mem, 0, 0, W, H, SRCCOPY);
+}
+
+/* The library, like an Explorer icon view: thumbnails with names, blue selection. */
+static int in_use(void)
+{
+    WCHAR path[MAX_PATH];
+    for (int i = 0; i < item_n; i++) { lib_path(path, items[i].name); if (!lstrcmpiW(path, image)) return i; }
+    return -1;
+}
+
+static void library(RECT f)
+{
+    fill(f, FIELD);
+    outline(f, FIELD_EDGE);
+    RECT v = { f.left + S(4), f.top + S(4), f.right - S(8), f.bottom - S(4) };
+    if (!item_n) {
+        zone(f, Z_ADD);
+        text(L"Your library is empty.\nDrop pictures here, or click Add image...", rect(f.left, (f.top + f.bottom) / 2 - S(14), f.right - f.left, S(30)),
+             f_ui, 0x9A9A9A, DT_CENTER | DT_WORDBREAK);
+        return;
+    }
+    int per = max(1, (v.right - v.left) / S(CELL_W)), rows_ = (item_n + per - 1) / per, vh = v.bottom - v.top;
+    int content = rows_ * S(CELL_H), max_scroll = max(0, content - vh), cur = in_use();
     scroll = max(0, min(scroll, max_scroll));
-    IntersectClipRect(dc, v.left, v.top, v.right, v.bottom);
-    GdipSetClipRectI(gg, v.left, v.top, v.right - v.left, vh, 0);
-    HDC t = CreateCompatibleDC(dc);
+    IntersectClipRect(pdc, v.left, v.top, v.right, v.bottom);
+    HDC t = CreateCompatibleDC(pdc);
     for (int i = 0; i < item_n; i++) {
-        int x = v.left + i % per * S(CARD_W + GAP), y = v.top + i / per * S(CARD_H + GAP) - scroll;
-        RECT card = rect(x, y, S(CARD_W), S(CARD_H)), seen, thumb = rect(x + S(6), y + S(6), S(164), S(100));
-        if (!IntersectRect(&seen, &card, &v)) continue;
-        WCHAR path[MAX_PATH], name[MAX_PATH], *dot;
-        lib_path(path, items[i].name);
-        int active = on && !lstrcmpiW(path, image), hov = zone(seen, Z_CARD + i) || hover == Z_REMOVE + i;
-        DWORD bg = hov ? C_CARD_HOVER : C_CARD;
-        fill_round(card, S(12), bg);
+        RECT cell = rect(v.left + i % per * S(CELL_W), v.top + i / per * S(CELL_H) - scroll, S(CELL_W), S(CELL_H)), seen;
+        if (!IntersectRect(&seen, &cell, &v)) continue;
+        int hov = zone(seen, Z_CARD + i), sel = i == cur;
+        RECT th = rect(cell.left + (S(CELL_W) - S(112)) / 2, cell.top + S(4), S(112), S(70));
         SelectObject(t, items[i].thumb);
-        BitBlt(dc, thumb.left, thumb.top, S(164), S(100), t, 0, 0, SRCCOPY);
-        round_corners(thumb, S(8), bg);
-        if (active) {
-            stroke_round(card, S(12), C_ACCENT, S(2), 0);
-            RECT badge = rect(thumb.left + S(6), thumb.top + S(6), S(60), S(18));
-            fill_round(badge, S(9), C_ACCENT);
-            SetTextCharacterExtra(dc, S(1));
-            text(dc, L"IN USE", badge, f_label, C_BG, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            SetTextCharacterExtra(dc, 0);
-        }
+        BitBlt(pdc, th.left, th.top, S(112), S(70), t, 0, 0, SRCCOPY);
+        RECT b = th;
+        InflateRect(&b, 1, 1);
+        outline(b, sel ? SELECT : hov ? HOT : 0x808080);
+        if (sel) { InflateRect(&b, 1, 1); outline(b, SELECT); }
+        WCHAR name[MAX_PATH], *dot;
         lstrcpyW(name, items[i].name);
         if ((dot = wcsrchr(name, L'.'))) *dot = 0;
-        text(dc, name, rect(x + S(10), thumb.bottom + S(4), S(CARD_W - 20), S(CARD_H - 110)), f_body,
-             active ? C_TEXT : C_SOFT, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-        if (hov) {  /* remove button in the corner of the picture */
-            RECT xr = rect(thumb.right - S(28), thumb.top + S(6), S(22), S(22)), xs;
-            if (IntersectRect(&xs, &xr, &v)) {
-                int on_x = zone(xs, Z_REMOVE + i);
-                void *b;
-                GdipCreateSolidFill(on_x ? 0xFF000000 | C_RED : 0xCC0D0F13, &b);
-                GdipFillEllipse(gg, b, xr.left, xr.top, S(22), S(22));
-                GdipDeleteBrush(b);
-                float cx = xr.left + S(11), cy = xr.top + S(11), k = S(4);
-                line(cx - k, cy - k, cx + k, cy + k, 0xFFFFFF);
-                line(cx - k, cy + k, cx + k, cy - k, 0xFFFFFF);
-            }
-        }
+        int lw = min(text_w(name, f_ui) + S(4), S(CELL_W) - S(8));
+        RECT label = rect(cell.left + (S(CELL_W) - lw) / 2, th.bottom + S(5), lw, S(14));
+        if (sel) fill(label, SELECT);
+        text(name, label, f_ui, sel ? 0xFFFFFF : FORE, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
     DeleteDC(t);
-    SelectClipRgn(dc, NULL);
-    GdipResetClip(gg);
-    if (max_scroll) {  /* thin scroll indicator */
-        int bar = max(S(30), vh * vh / content), top = v.top + (vh - bar) * scroll / max_scroll;
-        fill_round(rect(v.right + S(6), top, S(4), bar), S(2), C_BORDER);
+    SelectClipRgn(pdc, NULL);
+    if (max_scroll) {
+        int bar = max(S(20), vh * vh / content), top = v.top + (vh - bar) * scroll / max_scroll;
+        fill(rect(f.right - S(6), top, S(3), bar), FIELD_EDGE);
     }
 }
 
-static void draw_preview(HDC dc, RECT r)
+static void status_bar(RECT r)
 {
-    if (wall && W && H) {
-        SetStretchBltMode(dc, HALFTONE);
-        SetBrushOrgEx(dc, 0, 0, NULL);
-        StretchBlt(dc, r.left, r.top, r.right - r.left, r.bottom - r.top,
-                   back ? back : mem, 0, 0, W, H, SRCCOPY);
-        round_corners(r, S(12), C_BG);
-        RECT badge = rect(r.left + S(10), r.top + S(10), S(110), S(20));
-        fill_round(badge, S(10), C_BG);
-        SetTextCharacterExtra(dc, S(1));
-        text(dc, L"LIVE PREVIEW", badge, f_label, C_ACCENT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        SetTextCharacterExtra(dc, 0);
-    } else {
-        fill_round(r, S(12), C_PANEL);
-        text(dc, on ? L"Add an image to see it here" : L"The ASCII wallpaper is off", r, f_body, C_DIM,
-             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    WCHAR fields[3][32];
+    fill(r, FACE);
+    hline(r.left, r.right, r.top, EDGE);
+    wsprintfW(fields[0], item_n == 1 ? L"1 wallpaper" : L"%d wallpapers", item_n);
+    wsprintfW(fields[1], L"%d columns", COLUMNS[columns]);
+    lstrcpyW(fields[2], MOTIONS[motion]);
+    int x = r.right - S(3);
+    for (int i = 2; i >= 0; i--) {
+        int w = text_w(fields[i], f_ui) + S(12);
+        x -= w + S(2);
+        RECT f = rect(x, r.top + S(3), w, r.bottom - r.top - S(5));
+        outline(f, 0x3C3C3C);
+        text(fields[i], rect(f.left + S(4), f.top, w - S(6), f.bottom - f.top), f_ui, FORE, DT_VCENTER | DT_SINGLELINE);
     }
+    RECT main_f = rect(r.left + S(2), r.top + S(3), x - r.left - S(4), r.bottom - r.top - S(5));
+    outline(main_f, 0x3C3C3C);
+    text(!on ? L"Wallpaper off" : wall ? L"Ready" : L"Waiting for the desktop", rect(main_f.left + S(4), main_f.top, main_f.right - main_f.left - S(6), main_f.bottom - main_f.top),
+         f_ui, FORE, DT_VCENTER | DT_SINGLELINE);
 }
 
-/* Repaints just the preview, straight to the window: the rest stays as it is. */
-static void tick_preview(void)
+/* Radio buttons in a grid, two per row. */
+static void radios(int x, int y, int w, int group_, const WCHAR **names, int n, int value)
 {
-    int pw = preview.right - preview.left, ph = preview.bottom - preview.top;
-    HDC dc = GetDC(main_w), buf = CreateCompatibleDC(dc);
-    HBITMAP bmp = CreateCompatibleBitmap(dc, pw, ph);
-    SelectObject(buf, bmp);
-    SetBkMode(buf, TRANSPARENT);
-    GdipCreateFromHDC(buf, &gg);
-    GdipSetSmoothingMode(gg, 4);
-    GdipSetPixelOffsetMode(gg, 4);
-    draw_preview(buf, rect(0, 0, pw, ph));
-    GdipDeleteGraphics(gg);
-    BitBlt(dc, preview.left, preview.top, pw, ph, buf, 0, 0, SRCCOPY);
-    DeleteDC(buf);
-    DeleteObject(bmp);
-    ReleaseDC(main_w, dc);
+    for (int i = 0; i < n; i++) check(x + i % 2 * (w / 2), y + i / 2 * S(22), w / 2, names[i], Z_RADIO + group_ * 16 + i, i == value, 1);
 }
 
 static void paint(HDC dc, int w, int h)
 {
-    static const WCHAR *cols_names[] = { L"80", L"120", L"160", L"200", L"240", L"320" };
-    WCHAR count[32];
+    WCHAR value[16];
+    pdc = dc;
     zone_n = 0;
     SetBkMode(dc, TRANSPARENT);
     GdipCreateFromHDC(dc, &gg);
     GdipSetSmoothingMode(gg, 4);
     GdipSetPixelOffsetMode(gg, 4);
-    { void *p; GdipCreatePath(0, &p); GdipAddPathRectangle(p, 0, 0, w, h); fill_path(p, C_BG); }
-    title_bar(dc, w);
+    fill(rect(0, 0, w, h), active ? FRAME : FRAME_INACTIVE);
+    fill(rect(S(BORDER), S(TITLE_H), w - 2 * S(BORDER), h - S(TITLE_H) - S(BORDER)), FACE);
+    title_bar(w);
 
-    /* live preview: a scaled copy of what the wallpaper shows right now */
-    int gx = S(24), gw = S(3 * CARD_W + 2 * GAP), ph = S(290);
-    preview = rect(gx, S(58), gw, ph);
-    if (wall && W && H) {
-        int pw = min(gw, ph * W / H);
-        preview = rect(gx + (gw - pw) / 2, S(58), pw, min(ph, pw * H / W));
-    }
-    draw_preview(dc, preview);
+    /* left: preview and library */
+    int x = S(BORDER) + S(6), lw = S(560), y = S(TITLE_H) + S(8), bottom = h - S(BORDER) - S(STATUS_H) - S(8);
+    group(rect(x, y, lw, S(300)), L"Preview");
+    term = rect(x + S(9), y + S(20), lw - S(18), S(270));
+    terminal(term);
+    int gy = y + S(308), gh = bottom - gy;
+    group(rect(x, gy, lw, gh), L"Library");
+    RECT field = rect(x + S(9), gy + S(20), lw - S(18), gh - S(20) - S(41));
+    library(field);
+    RECT add = rect(field.right - S(100), field.bottom + S(8), S(100), S(23));
+    button(add, L"Add image...", Z_ADD, 1);
+    button(rect(add.left - S(83), add.top, S(75), S(23)), L"Remove", Z_REMOVE, in_use() >= 0);
 
-    /* library */
-    int ly = preview.bottom + S(18);
-    text(dc, L"Library", rect(gx, ly, S(200), S(30)), f_head, C_TEXT, DT_SINGLELINE);
-    wsprintfW(count, item_n == 1 ? L"1 wallpaper" : L"%d wallpapers", item_n);
-    text(dc, count, rect(gx, ly + S(30), S(200), S(18)), f_small, C_DIM, DT_SINGLELINE);
-    if (item_n) {
-        RECT add = rect(gx + gw - S(128), ly + S(6), S(128), S(36));
-        fill_round(add, S(18), zone(add, Z_ADD) ? C_ACCENT_HI : C_ACCENT);
-        text(dc, L"+  Add image", add, f_body, C_BG, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    }
-    gallery(dc, (RECT){ gx, ly + S(60), gx + gw, h - S(24) });
+    /* right: settings */
+    int rx = x + lw + S(10), rw = w - S(BORDER) - S(6) - rx, ix = rx + S(9), iw = rw - S(18);
+    group(rect(rx, y, rw, S(70)), L"Wallpaper");
+    check(ix, y + S(20), iw, L"Show ASCII wallpaper", Z_ON, on, 0);
+    check(ix, y + S(43), iw, L"Start with Windows", Z_START, autostart(), 0);
+    y += S(78);
+    group(rect(rx, y, rw, S(84)), L"Detail");
+    text(L"Columns:", rect(ix, y + S(20), iw, S(16)), f_ui, FORE, DT_SINGLELINE);
+    wsprintfW(value, L"%d", COLUMNS[columns]);
+    text(value, rect(ix, y + S(20), iw, S(16)), f_ui, FORE, DT_SINGLELINE | DT_RIGHT);
+    slider(rect(ix, y + S(38), iw, S(22)));
+    text(L"Less detail", rect(ix, y + S(62), iw, S(14)), f_small, 0x8A8A8A, DT_SINGLELINE);
+    text(L"More detail", rect(ix, y + S(62), iw, S(14)), f_small, 0x8A8A8A, DT_SINGLELINE | DT_RIGHT);
+    y += S(92);
+    group(rect(rx, y, rw, S(112)), L"Style");
+    text(L"Characters:", rect(ix, y + S(20), iw, S(16)), f_ui, FORE, DT_SINGLELINE);
+    radios(ix, y + S(40), iw, 1, SET_NAMES, COUNT(SET_NAMES), charset);
+    check(ix, y + S(86), iw, L"Glow behind letters", Z_GLOW, glow, 0);
+    y += S(120);
+    group(rect(rx, y, rw, S(92)), L"Motion");
+    radios(ix, y + S(20), iw, 2, MOTIONS, COUNT(MOTIONS), motion);
+    y += S(100);
+    group(rect(rx, y, rw, S(70)), L"Cursor effect");
+    radios(ix, y + S(20), iw, 3, MOUSES, COUNT(MOUSES), mouse);
 
-    /* settings */
-    int px = gx + gw + S(20), pw = w - px - S(24), x = px + S(20), cw_ = pw - S(40), y;
-    fill_round((RECT){ px, S(58), px + pw, h - S(24) }, S(14), C_PANEL);
-    y = toggle(dc, x, S(74), cw_, L"ASCII wallpaper", L"Shown behind your desktop icons", Z_ON, on) + S(14);
-    label(dc, L"COLUMNS", x, y, cw_);
-    y = segmented(dc, x, y + S(20), cw_, 0, cols_names, COUNT(cols_names), 6, columns) + S(14);
-    label(dc, L"CHARACTERS", x, y, cw_);
-    y = segmented(dc, x, y + S(20), cw_, 1, SET_NAMES, COUNT(SET_NAMES), 4, charset) + S(10);
-    y = toggle(dc, x, y, cw_, L"Glow", L"Light behind each character", Z_GLOW, glow) + S(10);
-    label(dc, L"MOTION", x, y, cw_);
-    y = segmented(dc, x, y + S(20), cw_, 2, MOTIONS, COUNT(MOTIONS), 3, motion) + S(14);
-    label(dc, L"CURSOR EFFECT", x, y, cw_);
-    y = segmented(dc, x, y + S(20), cw_, 3, MOUSES, COUNT(MOUSES), 4, mouse) + S(14);
-    { void *p; GdipCreatePath(0, &p); GdipAddPathRectangle(p, x, y, cw_, 1); fill_path(p, C_BORDER); }
-    toggle(dc, x, y + S(12), cw_, L"Start with Windows", L"Quietly, in the tray", Z_START, autostart());
-
-    { void *p; GdipCreatePath(0, &p); GdipAddPathRectangle(p, 0, 0, w, h); GdipAddPathRectangle(p, 1, 1, w - 2, h - 2); fill_path(p, C_BORDER); }
+    status_bar(rect(S(BORDER), h - S(BORDER) - S(STATUS_H), w - 2 * S(BORDER), S(STATUS_H)));
+    outline(rect(0, 0, w, h), active ? 0 : 0x4A4A4A);
     GdipDeleteGraphics(gg);
+}
+
+/* Repaints just the terminal, straight to the window: the rest stays as it is. */
+static void paint_terminal(void)
+{
+    int w = term.right - term.left, h = term.bottom - term.top;
+    HDC dc = GetDC(main_w), buf = CreateCompatibleDC(dc);
+    HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
+    SelectObject(buf, bmp);
+    SetBkMode(buf, TRANSPARENT);
+    pdc = buf;
+    terminal(rect(0, 0, w, h));
+    BitBlt(dc, term.left, term.top, w, h, buf, 0, 0, SRCCOPY);
+    DeleteDC(buf);
+    DeleteObject(bmp);
+    ReleaseDC(main_w, dc);
+}
+
+static void slide_to(int x)
+{
+    int span = slider_r.right - slider_r.left - S(11), n = COUNT(COLUMNS) - 1;
+    int v = ((x - slider_r.left - S(5)) * n + span / 2) / max(1, span);
+    v = max(0, min(n, v));
+    if (v != columns) { columns = v; refresh(); }
 }
 
 static void act(int id)
@@ -1006,17 +1115,16 @@ static void act(int id)
     if (id == Z_CLOSE) { DestroyWindow(main_w); return; }
     if (id == Z_MIN) ShowWindow(main_w, SW_MINIMIZE);
     else if (id == Z_ADD) add_image();
+    else if (id == Z_REMOVE) { int i = in_use(); if (i >= 0) remove_image(i); }
     else if (id == Z_ON) { set_int(L"Wallpaper", on = !on); attach(); }
     else if (id == Z_GLOW) { set_int(L"Glow", glow = !glow); attach(); }
     else if (id == Z_START) set_autostart(!autostart());
-    else if (id >= Z_SEG) {
-        int group = (id - Z_SEG) / 16, v = (id - Z_SEG) % 16;
-        if (group == 0) { set_int(L"ColumnsIndex", columns = v); attach(); }
-        if (group == 1) { set_int(L"CharSet", charset = v); attach(); }
-        if (group == 2) { set_int(L"Motion", motion = v); start_motion(); }
-        if (group == 3) { set_int(L"Mouse", mouse = v); start_motion(); }
-    } else if (id >= Z_REMOVE) remove_image(id - Z_REMOVE);
-    else if (id >= Z_CARD) {
+    else if (id >= Z_RADIO) {
+        int group_ = (id - Z_RADIO) / 16, v = (id - Z_RADIO) % 16;
+        if (group_ == 1 && v != charset) { set_int(L"CharSet", charset = v); attach(); }
+        if (group_ == 2) { set_int(L"Motion", motion = v); start_motion(); }
+        if (group_ == 3) { set_int(L"Mouse", mouse = v); start_motion(); }
+    } else if (id >= Z_CARD) {
         WCHAR path[MAX_PATH];
         lib_path(path, items[id - Z_CARD].name);
         if (lstrcmpiW(path, image) || !on) use_image(path);
@@ -1025,11 +1133,23 @@ static void act(int id)
     refresh();
 }
 
+/* Rounded top corners, like the Luna frame. */
+static void shape_window(HWND h)
+{
+    RECT rc;
+    GetWindowRect(h, &rc);
+    int w = rc.right - rc.left, ht = rc.bottom - rc.top;
+    HRGN r = CreateRoundRectRgn(0, 0, w + 1, ht + 1, S(14), S(14)), bottom = CreateRectRgn(0, S(7), w, ht);
+    CombineRgn(r, r, bottom, RGN_OR);
+    DeleteObject(bottom);
+    SetWindowRgn(h, r, TRUE);
+}
+
 static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
 {
+    int x = (short)LOWORD(l), y = (short)HIWORD(l);
     switch (msg) {
-    case WM_CREATE: main_w = h; DragAcceptFiles(h, TRUE); SetTimer(h, 1, FRAME_MS, NULL); return 0;
-    case WM_TIMER: if (back && wall && !IsIconic(h)) tick_preview(); return 0;  /* keep the preview moving */
+    case WM_CREATE: main_w = h; DragAcceptFiles(h, TRUE); SetTimer(h, 1, FRAME_MS, NULL); shape_window(h); return 0;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -1045,32 +1165,52 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         EndPaint(h, &ps);
         return 0;
     }
+    case WM_TIMER:  /* blink the command line caret, keep the preview moving */
+        if (IsIconic(h)) return 0;
+        if (++ticks % 6 == 0) caret = !caret;
+        if (ticks % 6 == 0 || (back && wall)) paint_terminal();
+        return 0;
+    case WM_ACTIVATE: active = LOWORD(w) != WA_INACTIVE; refresh(); return 0;
     case WM_NCHITTEST: {  /* our own title bar drags the window */
-        POINT p = { (short)LOWORD(l), (short)HIWORD(l) };
+        POINT p = { x, y };
         RECT rc;
         ScreenToClient(h, &p);
         GetClientRect(h, &rc);
-        return p.y < S(TITLE_H) && p.x < rc.right - S(92) ? HTCAPTION : HTCLIENT;
+        return p.y < S(TITLE_H) && p.x < rc.right - S(52) ? HTCAPTION : HTCLIENT;
     }
     case WM_MOUSEMOVE: {
-        int id = hit((short)LOWORD(l), (short)HIWORD(l));
+        if (dragging) { slide_to(x); return 0; }
+        int id = hit(x, y);
         if (!tracking) { TRACKMOUSEEVENT tme = { sizeof tme, TME_LEAVE, h }; tracking = TrackMouseEvent(&tme); }
         if (id != hover) { hover = id; refresh(); }
         return 0;
     }
     case WM_MOUSELEAVE: tracking = 0; hover = 0; refresh(); return 0;
-    case WM_SETCURSOR:
-        if (LOWORD(l) != HTCLIENT) break;
-        SetCursor(LoadCursorW(NULL, hover ? (LPCWSTR)IDC_HAND : (LPCWSTR)IDC_ARROW));
-        return TRUE;
-    case WM_LBUTTONDOWN: pressed = hit((short)LOWORD(l), (short)HIWORD(l)); return 0;
+    case WM_LBUTTONDOWN:
+        pressed = hit(x, y);
+        if (pressed == Z_SLIDER) { dragging = 1; slide_start = columns; SetCapture(h); slide_to(x); }
+        refresh();
+        return 0;
     case WM_LBUTTONUP: {
-        int id = hit((short)LOWORD(l), (short)HIWORD(l));
+        if (dragging) {  /* redraw the wallpaper once, when the thumb is let go */
+            dragging = pressed = 0;
+            ReleaseCapture();
+            if (columns != slide_start) {
+                HCURSOR old = SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_WAIT));
+                set_int(L"ColumnsIndex", columns);
+                attach();
+                SetCursor(old);
+            }
+            refresh();
+            return 0;
+        }
+        int id = hit(x, y);
         if (id && id == pressed) act(id);
         pressed = 0;
+        refresh();
         return 0;
     }
-    case WM_MOUSEWHEEL: scroll -= GET_WHEEL_DELTA_WPARAM(w) * S(70) / WHEEL_DELTA; refresh(); return 0;
+    case WM_MOUSEWHEEL: scroll -= GET_WHEEL_DELTA_WPARAM(w) * S(50) / WHEEL_DELTA; refresh(); return 0;
     case WM_KEYDOWN: if (w == VK_ESCAPE) DestroyWindow(h); return 0;
     case WM_DROPFILES: {
         WCHAR path[MAX_PATH];
@@ -1082,12 +1222,12 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         return 0;
     }
     case WM_DESTROY: {
-        HFONT fonts[] = { f_body, f_small, f_label, f_head, f_brand, f_big };
+        HFONT fonts[] = { f_ui, f_small, f_title, f_mono };
         for (int i = 0; i < COUNT(fonts); i++) DeleteObject(fonts[i]);
         DestroyIcon(logo);
         free_library();
         main_w = NULL;
-        hover = tracking = 0;
+        hover = tracking = dragging = 0;
         SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
         return 0;
     }
@@ -1106,17 +1246,15 @@ static void open_window(void)
         HDC s = GetDC(NULL);
         dpi = GetDeviceCaps(s, LOGPIXELSX);
         ReleaseDC(NULL, s);
-        f_body = ui_font(L"Segoe UI", 14, FW_NORMAL);
-        f_small = ui_font(L"Segoe UI", 12, FW_NORMAL);
-        f_label = ui_font(L"Segoe UI", 11, FW_SEMIBOLD);
-        f_head = ui_font(L"Segoe UI", 22, FW_SEMIBOLD);
-        f_brand = ui_font(L"Consolas", 17, FW_BOLD);
-        f_big = ui_font(L"Segoe UI Light", 52, FW_LIGHT);
-        logo = LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, S(20), S(20), 0);
+        f_ui = ui_font(L"Tahoma", 11, FW_NORMAL);
+        f_small = ui_font(L"Tahoma", 10, FW_NORMAL);
+        f_title = ui_font(L"Trebuchet MS", 13, FW_BOLD);
+        f_mono = ui_font(L"Lucida Console", 11, FW_NORMAL);
+        logo = LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, S(16), S(16), 0);
         load_library();
         RECT work;
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-        int w = S(900), h = S(700);
+        int w = S(WIN_W), h = S(WIN_H);
         CreateWindowExW(WS_EX_APPWINDOW, L"GlyphscapeMain", L"Glyphscape", WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
                         (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2, w, h, NULL, NULL, inst, NULL);
         if (!main_w) return;
