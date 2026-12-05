@@ -5,6 +5,13 @@ or reacting to your mouse. A tiny native Windows app that stays out of your PC's
 
 > Work in progress — see [PLAN.md](PLAN.md) for the roadmap.
 
+## Use
+
+Run `Glyphscape.exe`. The window keeps your wallpapers: add images and click one to use it.
+Each one is copied into `%APPDATA%\Glyphscape\Library`, so it stays even if the original moves.
+Next to the gallery are the settings: columns, characters, glow, motion, cursor effect and start
+with Windows. Closing the window keeps the wallpaper running; the tray icon opens it again.
+
 ## Build
 
 One C file, no dependencies beyond what Windows ships. With [MSYS2](https://www.msys2.org)
