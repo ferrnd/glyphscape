@@ -12,10 +12,17 @@ $env:PATH = (Split-Path $gcc) + ';' + $env:PATH  # gcc needs its own tools on PA
 $dist = Join-Path $PSScriptRoot 'dist'
 New-Item -ItemType Directory -Force $dist | Out-Null
 $exe = Join-Path $dist 'Glyphscape.exe'
+$res = Join-Path $dist 'resources.o'
+$src = Join-Path $PSScriptRoot 'src'
+
+& (Join-Path (Split-Path $gcc) 'windres.exe') -I $src (Join-Path $src 'glyphscape.rc') -O coff -o $res
+if ($LASTEXITCODE -ne 0) { throw 'resource compilation failed' }
 
 & $gcc -std=c11 -Os -s -municode -mwindows -Wall -static-libgcc -D_WIN32_WINNT=0x0601 `
     -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections '-Wl,--gc-sections' `
-    (Join-Path $PSScriptRoot 'src\glyphscape.c') -o $exe -lgdiplus -lcomdlg32
-if ($LASTEXITCODE -ne 0) { throw 'compilation failed' }
+    (Join-Path $src 'glyphscape.c') $res -o $exe -lgdiplus -lcomdlg32 -lcomctl32
+$ok = $LASTEXITCODE -eq 0
+Remove-Item $res
+if (-not $ok) { throw 'compilation failed' }
 
 Write-Host ("Built {0} ({1:N0} KB)" -f $exe, ((Get-Item $exe).Length / 1KB))
