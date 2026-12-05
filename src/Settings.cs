@@ -51,6 +51,13 @@ namespace Glyphscape
             set { Set("Motion", value, RegistryValueKind.DWord); }
         }
 
+        // Index into Wallpaper.MouseNames (0 = off).
+        public static int Mouse
+        {
+            get { object v = Get("Mouse"); return v is int ? (int)v : 1; }
+            set { Set("Mouse", value, RegistryValueKind.DWord); }
+        }
+
         // null until the user picks an image.
         public static string ImagePath
         {

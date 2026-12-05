@@ -7,7 +7,7 @@ namespace Glyphscape
     // The ASCII image is drawn once into a memory bitmap; after that the window only repaints
     // from it when Windows asks, so a still wallpaper costs no CPU at all.
     // Motion never redraws the characters: it only moves pieces of that finished image around.
-    sealed class Wallpaper : Native, IDisposable
+    sealed partial class Wallpaper : Native, IDisposable
     {
         public static readonly int[] ColumnChoices = { 80, 120, 160, 200, 240, 320 };
         public static readonly string[] MotionNames = { "Still", "Sway", "Wave", "Wobble", "Breathe", "Glitch" };
@@ -25,6 +25,10 @@ namespace Glyphscape
         int glitchFrames;
         double time;
         int width, height;
+        AsciiArt art;          // kept so single cells can be repainted (cursor effects)
+        IntPtr font, oldBackFont;
+        int cw, ch, cols, rows; // cell size in pixels and grid size
+        string ramp;
         bool enabled;
         string imagePath;
 
@@ -118,6 +122,9 @@ namespace Glyphscape
             if (hwnd == IntPtr.Zero) return;
             StopMotion();
             DestroyWindow(hwnd);
+            if (font != IntPtr.Zero) DeleteObject(font);
+            font = IntPtr.Zero;
+            art = null;
             hwnd = IntPtr.Zero;
             SelectObject(memDc, oldBitmap);
             DeleteObject(bitmap);
@@ -133,8 +140,9 @@ namespace Glyphscape
         void StartMotion()
         {
             StopMotion();
-            if (hwnd == IntPtr.Zero || Motion == 0) return;
+            if (hwnd == IntPtr.Zero || (Motion == 0 && Mouse == 0)) return;
             backDc = NewBuffer(out backBitmap, out oldBack);
+            if (font != IntPtr.Zero) oldBackFont = SelectObject(backDc, font);
             if (Motion == 3) midDc = NewBuffer(out midBitmap, out oldMid); // Wobble works in two passes
             SetStretchBltMode(backDc, 3); // COLORONCOLOR: plain pixel copies when stretching
             BitBlt(backDc, 0, 0, width, height, memDc, 0, 0, SRCCOPY);
@@ -164,7 +172,11 @@ namespace Glyphscape
         {
             if (backDc == IntPtr.Zero) return;
             KillTimer(hwnd, TimerId);
+            if (font != IntPtr.Zero) SelectObject(backDc, oldBackFont);
             FreeBuffer(ref backDc, backBitmap, oldBack);
+            FreeBuffer(ref blurDc, blurBitmap, oldBlur);
+            trail.Clear();
+            lastPainted.Clear();
             FreeBuffer(ref midDc, midBitmap, oldMid);
             Present();
         }
@@ -172,7 +184,6 @@ namespace Glyphscape
         // Builds the next frame in backDc. Returns false when nothing changed (no repaint needed).
         bool Animate()
         {
-            time += FrameMs / 1000.0;
             double amp = Math.Max(3, width / 300.0);
             switch (Motion)
             {
@@ -262,19 +273,21 @@ namespace Glyphscape
             // DEFAULT_CHARSET, ANTIALIASED_QUALITY, FIXED_PITCH
             // Consolas glyphs are about 0.55 em wide: pick the size that gives the chosen column count.
             int fontHeight = Math.Max(6, (int)Math.Round(width / (double)Math.Max(20, Settings.Columns) / 0.55));
-            IntPtr font = CreateFont(-fontHeight, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 1, "Consolas");
+            font = CreateFont(-fontHeight, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 1, "Consolas");
             IntPtr oldFont = SelectObject(memDc, font);
             SetBkMode(memDc, 1); // transparent
 
             SIZE cell;
             GetTextExtentPoint32(memDc, "M", 1, out cell);
-            int cw = Math.Max(1, cell.cx), ch = Math.Max(1, cell.cy);
-            int cols = width / cw + 1, rows = height / ch + 1;
+            cw = Math.Max(1, cell.cx);
+            ch = Math.Max(1, cell.cy);
+            cols = width / cw + 1;
+            rows = height / ch + 1;
 
-            AsciiArt art = null;
+            art = null;
             try
             {
-                string ramp = Converter.Sets[CharSet];
+                ramp = Converter.Sets[CharSet];
                 if (imagePath != null)
                     art = Converter.Convert(imagePath, cols, rows, (double)(cols * cw) / (rows * ch), ramp, Coverage(cw, ch, ramp), Settings.Glow);
             }
@@ -302,8 +315,7 @@ namespace Glyphscape
                 }
             }
 
-            SelectObject(memDc, oldFont);
-            DeleteObject(font);
+            SelectObject(memDc, oldFont); // the font is kept for cursor effects, freed in Detach
         }
 
         // How much of a cell each ramp character covers, measured by drawing it white on black
@@ -372,12 +384,30 @@ namespace Glyphscape
         {
             if (msg == WM_TIMER)
             {
-                if (!DesktopHidden() && Animate()) Present(); // nobody can see it: spend nothing
+                Tick();
                 return IntPtr.Zero;
             }
             if (msg == WM_ERASEBKGND) return new IntPtr(1);
             if (msg == WM_PAINT) { ValidateRect(h, IntPtr.Zero); Present(); return IntPtr.Zero; }
             return DefWindowProc(h, msg, w, l);
+        }
+
+        void Tick()
+        {
+            if (DesktopHidden()) return; // nobody can see it: spend nothing
+            time += FrameMs / 1000.0;
+            bool full = Motion != 0 && Animate();
+            RECT dirty = new RECT();
+            bool touched = Mouse != 0 && CursorStep(full, out dirty);
+            if (full) Present();
+            else if (touched) Present(dirty);
+        }
+
+        void Present(RECT r)
+        {
+            IntPtr dc = GetDC(hwnd);
+            BitBlt(dc, r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top, backDc, r.Left, r.Top, SRCCOPY);
+            ReleaseDC(hwnd, dc);
         }
 
         void Present()
