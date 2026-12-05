@@ -22,15 +22,17 @@ namespace Glyphscape
             noise = new Noise(rng.Next());
         }
 
-        public void Step(Grid g, double t)
+        public void Step(Grid g, double t, Signals s)
         {
+            double tide = (s.Ram - 0.5) * 0.25;     // fuller memory, higher water
+            double swellAmp = 0.25 + s.Level * 0.35; // music makes the waves taller
             for (int y = 0; y < g.H; y++)
             {
                 for (int x = 0; x < g.W; x++)
                 {
                     double v = noise.Fbm(x * 0.045 + t * 0.04, y * 0.11 - t * 0.3, t * 0.1, 3);
                     double swell = 0.5 + 0.5 * Math.Sin(x * 0.07 + y * 0.3 - t * 1.2 + v * 5);
-                    double k = (v * 0.75 + swell * 0.25 - 0.32) / 0.45;
+                    double k = (v * 0.75 + swell * swellAmp - 0.32 + tide) / 0.45;
                     int level = Math.Max(0, Math.Min(7, (int)(k * 8)));
                     int i = y * g.W + x;
                     g.Chars[i] = Ramp[level];

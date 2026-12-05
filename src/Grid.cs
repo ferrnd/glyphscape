@@ -29,6 +29,6 @@ namespace Glyphscape
         string Name { get; }
         uint[] Palette { get; }
         void Reset(Grid g, Random rng);
-        void Step(Grid g, double t);
+        void Step(Grid g, double t, Signals s);
     }
 }

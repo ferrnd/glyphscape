@@ -44,7 +44,7 @@ namespace Glyphscape
                         cells[((oy + y) % g.H) * g.W + (ox + x) % g.W] = 1;
         }
 
-        public void Step(Grid g, double t)
+        public void Step(Grid g, double t, Signals s)
         {
             int w = g.W, h = g.H, population = 0;
 
@@ -75,11 +75,12 @@ namespace Glyphscape
 
             stillSteps = Math.Abs(population - lastPopulation) < w * h / 500 ? stillSteps + 1 : 0;
             lastPopulation = population;
-            if (stillSteps > 45 || t >= nextSoup)
+            // Beats seed new life; fuller memory seeds it more often.
+            if (stillSteps > 45 || t >= nextSoup || s.Beat)
             {
                 DropSoup(g);
                 stillSteps = 0;
-                nextSoup = t + 2 + rng.NextDouble() * 3;
+                nextSoup = t + (2 + rng.NextDouble() * 3) * (1.5 - s.Ram);
             }
 
             for (int i = 0; i < w * h; i++)

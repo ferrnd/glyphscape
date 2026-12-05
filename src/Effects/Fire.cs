@@ -27,15 +27,18 @@ namespace Glyphscape
             heat = new int[g.W * (g.H + 1)];
         }
 
-        public void Step(Grid g, double t)
+        public void Step(Grid g, double t, Signals s)
         {
             int w = g.W, h = g.H;
 
             // The base breathes with noise so the flames grow and shrink across the screen.
+            // Memory load feeds the fire; music and beats make it flare.
+            double strength = 55 + s.Ram * 30 + s.Level * 20;
+            int burst = s.Beat ? 18 : 0;
             for (int x = 0; x < w; x++)
             {
                 double fuel = noise.Fbm(x * 0.03, t * 0.5, 0, 2);
-                heat[h * w + x] = Math.Min(MaxHeat, (int)(fuel * 70) + rng.Next(12));
+                heat[h * w + x] = Math.Min(MaxHeat, (int)(fuel * strength) + rng.Next(12) + burst);
             }
 
             for (int y = 0; y < h; y++)

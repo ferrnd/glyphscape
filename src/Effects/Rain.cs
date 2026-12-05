@@ -35,10 +35,18 @@ namespace Glyphscape
         double NewSpeed() { return 0.25 + rng.NextDouble() * 0.9; }
         char RandomGlyph() { return Glyphs[rng.Next(Glyphs.Length)]; }
 
-        public void Step(Grid g, double t)
+        public void Step(Grid g, double t, Signals s)
         {
             int w = g.W, h = g.H;
-            for (int i = 0; i < glow.Length; i++) glow[i] *= 0.86f;
+
+            // Fuller memory, longer tails.
+            float fade = 0.80f + (float)s.Ram * 0.12f;
+            for (int i = 0; i < glow.Length; i++) glow[i] *= fade;
+
+            // Each beat starts a burst of fresh drops at the top.
+            if (s.Beat)
+                for (int n = w / 25; n > 0; n--)
+                    head[rng.Next(w)] = 0;
 
             for (int x = 0; x < w; x++)
             {
