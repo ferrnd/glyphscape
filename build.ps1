@@ -14,7 +14,8 @@ New-Item -ItemType Directory -Force $dist | Out-Null
 $exe = Join-Path $dist 'Glyphscape.exe'
 
 # No WinForms/WPF on purpose: the app talks to Win32 directly to stay tiny in size and memory.
-& $csc /nologo /codepage:65001 /optimize+ /unsafe /platform:anycpu /target:winexe "/out:$exe" `
+# System.Drawing (GDI+, part of Windows) is only used to decode the chosen image.
+& $csc /nologo /codepage:65001 /optimize+ /unsafe /platform:anycpu /target:winexe "/out:$exe" /r:System.Drawing.dll `
     (Get-ChildItem $src -Recurse -Filter *.cs).FullName
 if ($LASTEXITCODE -ne 0) { throw 'compilation failed' }
 
