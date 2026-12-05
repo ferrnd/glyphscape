@@ -138,6 +138,52 @@ namespace Glyphscape
         [DllImport("user32", CharSet = CharSet.Unicode)]
         public static extern bool SystemParametersInfo(uint action, uint param, StringBuilder value, uint winIni);
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct OPENFILENAME
+        {
+            public int lStructSize;
+            public IntPtr hwndOwner, hInstance;
+            public string lpstrFilter;
+            public IntPtr lpstrCustomFilter;
+            public int nMaxCustFilter, nFilterIndex;
+            public IntPtr lpstrFile;
+            public int nMaxFile;
+            public IntPtr lpstrFileTitle;
+            public int nMaxFileTitle;
+            public string lpstrInitialDir, lpstrTitle;
+            public int Flags;
+            public short nFileOffset, nFileExtension;
+            public string lpstrDefExt;
+            public IntPtr lCustData, lpfnHook;
+            public string lpTemplateName;
+            public IntPtr pvReserved;
+            public int dwReserved, FlagsEx;
+        }
+
+        // The standard Windows "Open" dialog, filtered to images. Returns null if cancelled.
+        protected static string PickImageFile(IntPtr owner)
+        {
+            const int max = 1024;
+            IntPtr buffer = Marshal.AllocHGlobal(max * 2);
+            try
+            {
+                Marshal.WriteInt16(buffer, 0);
+                var ofn = new OPENFILENAME
+                {
+                    lStructSize = Marshal.SizeOf(typeof(OPENFILENAME)),
+                    hwndOwner = owner,
+                    lpstrFilter = "Images\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff\0All files\0*.*\0\0",
+                    lpstrFile = buffer,
+                    nMaxFile = max,
+                    lpstrTitle = "Choose an image for Glyphscape",
+                    Flags = 0x1000 | 0x8 // OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR
+                };
+                return GetOpenFileName(ref ofn) ? Marshal.PtrToStringUni(buffer) : null;
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+
+        [DllImport("comdlg32", CharSet = CharSet.Unicode)] public static extern bool GetOpenFileName(ref OPENFILENAME ofn);
         [DllImport("gdi32")] public static extern IntPtr CreateCompatibleDC(IntPtr dc);
         [DllImport("gdi32")] public static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
         [DllImport("gdi32")] public static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);

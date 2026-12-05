@@ -8,7 +8,7 @@ namespace Glyphscape
     sealed class Tray : Native, IDisposable
     {
         const uint CallbackMsg = WM_USER + 1;
-        const int CmdQuit = 1, CmdWallpaper = 2, CmdReactive = 3, CmdModeBase = 100;
+        const int CmdQuit = 1, CmdWallpaper = 2, CmdChoose = 3;
 
         readonly WndProc proc;   // kept alive so the GC never collects the callback
         readonly uint taskbarCreated;
@@ -71,14 +71,7 @@ namespace Glyphscape
         {
             IntPtr menu = CreatePopupMenu();
             AppendMenu(menu, MF_STRING | (wallpaper.Enabled ? MF_CHECKED : 0), (UIntPtr)CmdWallpaper, "ASCII wallpaper");
-            AppendMenu(menu, MF_STRING | (wallpaper.Reactive ? MF_CHECKED : 0) | (wallpaper.Enabled ? 0 : MF_GRAYED),
-                (UIntPtr)CmdReactive, "React to PC and music");
-            AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
-            for (int i = 0; i < wallpaper.Effects.Length; i++)
-            {
-                uint flags = MF_STRING | (i == wallpaper.Current ? MF_CHECKED : 0) | (wallpaper.Enabled ? 0 : MF_GRAYED);
-                AppendMenu(menu, flags, (UIntPtr)(uint)(CmdModeBase + i), wallpaper.Effects[i].Name);
-            }
+            AppendMenu(menu, MF_STRING, (UIntPtr)CmdChoose, "Choose image...");
             AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
             AppendMenu(menu, MF_STRING, (UIntPtr)CmdQuit, "Quit");
 
@@ -90,8 +83,13 @@ namespace Glyphscape
 
             if (cmd == CmdQuit) DestroyWindow(hwnd);
             else if (cmd == CmdWallpaper) wallpaper.Enabled = !wallpaper.Enabled;
-            else if (cmd == CmdReactive) wallpaper.Reactive = !wallpaper.Reactive;
-            else if (cmd >= CmdModeBase && cmd < CmdModeBase + wallpaper.Effects.Length) wallpaper.SetEffect(cmd - CmdModeBase);
+            else if (cmd == CmdChoose)
+            {
+                string path = PickImageFile(hwnd);
+                if (path == null) return;
+                wallpaper.ImagePath = path;
+                if (!wallpaper.Enabled) wallpaper.Enabled = true;
+            }
         }
 
         public void Dispose()
