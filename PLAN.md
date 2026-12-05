@@ -31,7 +31,7 @@ working, committed and pushed before the next one starts.
 
 - [x] 0 Skeleton (9 KB exe, ~1.7 MB working set)
 - [x] 1 Generative ASCII wallpaper (22 KB exe, ~1% CPU, ~5 MB working set)
-- [ ] 2 Reactive wallpaper
+- [x] 2 Reactive wallpaper (CPU = speed, RAM = density, music = brightness and beats)
 - [ ] 3 Real sky
 - [ ] 4 Terrarium
 - [ ] 5 Theme that follows the sun
