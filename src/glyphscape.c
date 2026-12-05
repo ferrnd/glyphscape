@@ -712,13 +712,14 @@ enum { FACE = 0x181818, EDGE = 0x3A3A3A, GROUP_EDGE = 0x464646, LEGEND = 0x78AAF
        LINE_GREEN = 0x0A3A0A };
 
 /* Everything clickable is registered while painting; the mouse is tested against that list. */
-enum { Z_CLOSE = 1, Z_MIN, Z_ADD, Z_REMOVE, Z_ON, Z_GLOW, Z_START, Z_SLIDER, Z_CARD = 1000, Z_RADIO = 3000 };
-enum { BORDER = 4, TITLE_H = 30, STATUS_H = 22, BAR = 17, CELL_W = 128, CELL_H = 100, WIN_W = 880, WIN_H = 580 };
+enum { Z_CLOSE = 1, Z_MIN, Z_MAX, Z_ADD, Z_REMOVE, Z_ON, Z_GLOW, Z_START, Z_SLIDER, Z_CARD = 1000, Z_RADIO = 3000 };
+enum { BORDER = 4, TITLE_H = 30, STATUS_H = 22, BAR = 17, CELL_W = 128, CELL_H = 100, WIN_W = 880, WIN_H = 580,
+       MIN_W = 660, MIN_H = 545, SIDE_W = 290 };
 typedef struct { RECT r; int id; } Zone;
 typedef struct { float x, y; } PointF;
 static Zone zones[128];
-static int zone_n, hover, pressed, tracking, scroll, active = 1, caret, ticks, dragging, slide_start;
-static RECT term, slider_r, shown;  /* the terminal with the live preview, the columns slider, the picture in it */
+static int zone_n, hover, pressed, tracking, scroll, active = 1, caret, ticks, dragging, slide_start, zoomed;
+static RECT term, slider_r, shown, restore_r;  /* the terminal with the live preview, the columns slider, the picture in it */
 static HFONT f_ui, f_small, f_title, f_mono;
 static HICON logo;
 static HDC pdc;                   /* the buffer being painted */
@@ -890,6 +891,19 @@ static void caption_button(RECT r, int id)
     grad_path(round_path(r, S(3)), r, top, bottom, 1);
     stroke_path(round_path(rect(r.left, r.top, r.right - r.left - 1, r.bottom - r.top - 1), S(3)), 0xFFFFFF, 1);
     if (id == Z_MIN) { fill(rect(r.left + S(5), r.bottom - S(7), S(7), S(3)), 0xFFFFFF); return; }
+    if (id == Z_MAX) {
+        if (zoomed) {  /* restore: two overlapping windows */
+            outline(rect(r.left + S(8), r.top + S(4), S(9), S(8)), 0xFFFFFF);
+            fill(rect(r.left + S(8), r.top + S(4), S(9), S(2)), 0xFFFFFF);
+            fill(rect(r.left + S(5), r.top + S(8), S(9), S(8)), bottom);
+            outline(rect(r.left + S(5), r.top + S(8), S(9), S(8)), 0xFFFFFF);
+            fill(rect(r.left + S(5), r.top + S(8), S(9), S(2)), 0xFFFFFF);
+        } else {
+            outline(rect(r.left + S(5), r.top + S(5), S(11), S(11)), 0xFFFFFF);
+            fill(rect(r.left + S(5), r.top + S(5), S(11), S(3)), 0xFFFFFF);
+        }
+        return;
+    }
     float cx = (r.left + r.right) / 2.0f, cy = (r.top + r.bottom) / 2.0f, k = S(4);
     PointF a[] = { { cx - k, cy - k }, { cx + k, cy + k } }, b[] = { { cx + k, cy - k }, { cx - k, cy + k } };
     stroke_lines(a, 2, 0xFFFFFF, S(2));
@@ -905,7 +919,8 @@ static void title_bar(int w)
     RECT r = rect(S(28), 0, w - S(110), S(TITLE_H)), shadow = rect(S(29), 1, w - S(110), S(TITLE_H));
     if (active) text(L"Glyphscape", shadow, f_title, 0, DT_VCENTER | DT_SINGLELINE);
     text(L"Glyphscape", r, f_title, active ? 0xFFFFFF : 0x9A9A9A, DT_VCENTER | DT_SINGLELINE);
-    caption_button(rect(w - S(5) - S(46) + S(2), S(5), S(21), S(21)), Z_MIN);
+    caption_button(rect(w - S(5) - S(69) + S(2), S(5), S(21), S(21)), Z_MIN);
+    caption_button(rect(w - S(5) - S(46) + S(2), S(5), S(21), S(21)), Z_MAX);
     caption_button(rect(w - S(5) - S(23) + S(2), S(5), S(21), S(21)), Z_CLOSE);
 }
 
@@ -1048,11 +1063,13 @@ static void paint(HDC dc, int w, int h)
     title_bar(w);
 
     /* left: preview and library */
-    int x = S(BORDER) + S(6), lw = S(560), y = S(TITLE_H) + S(8), bottom = h - S(BORDER) - S(STATUS_H) - S(8);
-    group(rect(x, y, lw, S(300)), L"Preview");
-    term = rect(x + S(9), y + S(20), lw - S(18), S(270));
+    /* the settings keep their width; the preview and the library share whatever space is left */
+    int x = S(BORDER) + S(6), y = S(TITLE_H) + S(8), bottom = h - S(BORDER) - S(STATUS_H) - S(8);
+    int lw = w - 2 * x - S(10) - S(SIDE_W), ph = max(S(180), (bottom - y) * 56 / 100);
+    group(rect(x, y, lw, ph), L"Preview");
+    term = rect(x + S(9), y + S(20), lw - S(18), ph - S(30));
     terminal(term);
-    int gy = y + S(308), gh = bottom - gy;
+    int gy = y + ph + S(8), gh = bottom - gy;
     group(rect(x, gy, lw, gh), L"Library");
     RECT field = rect(x + S(9), gy + S(20), lw - S(18), gh - S(20) - S(41));
     library(field);
@@ -1128,11 +1145,14 @@ static void slide_to(int x)
     if (v != columns) { columns = v; refresh(); }
 }
 
+static void toggle_zoom(void);
+
 static void act(int id)
 {
     HCURSOR old = SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_WAIT));  /* redrawing the wallpaper can take a moment */
     if (id == Z_CLOSE) { DestroyWindow(main_w); return; }
     if (id == Z_MIN) ShowWindow(main_w, SW_MINIMIZE);
+    else if (id == Z_MAX) toggle_zoom();
     else if (id == Z_ADD) add_image();
     else if (id == Z_REMOVE) { int i = in_use(); if (i >= 0) remove_image(i); }
     else if (id == Z_ON) { set_int(L"Wallpaper", on = !on); attach(); }
@@ -1152,12 +1172,27 @@ static void act(int id)
     refresh();
 }
 
+/* Maximized by hand, to the work area of the monitor: a frameless window would cover the taskbar. */
+static void toggle_zoom(void)
+{
+    MONITORINFO mi = { sizeof mi };
+    RECT r = restore_r;
+    if (!zoomed) {
+        GetWindowRect(main_w, &restore_r);
+        GetMonitorInfoW(MonitorFromWindow(main_w, MONITOR_DEFAULTTONEAREST), &mi);
+        r = mi.rcWork;
+    }
+    zoomed = !zoomed;
+    SetWindowPos(main_w, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 /* Rounded top corners, like the Luna frame. */
 static void shape_window(HWND h)
 {
     RECT rc;
     GetWindowRect(h, &rc);
     int w = rc.right - rc.left, ht = rc.bottom - rc.top;
+    if (zoomed) { SetWindowRgn(h, NULL, TRUE); return; }
     HRGN r = CreateRoundRectRgn(0, 0, w + 1, ht + 1, S(14), S(14)), bottom = CreateRectRgn(0, S(7), w, ht);
     CombineRgn(r, r, bottom, RGN_OR);
     DeleteObject(bottom);
@@ -1190,13 +1225,34 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         if (ticks % 6 == 0 || (back && wall)) paint_terminal();
         return 0;
     case WM_ACTIVATE: active = LOWORD(w) != WA_INACTIVE; refresh(); return 0;
-    case WM_NCHITTEST: {  /* our own title bar drags the window */
+    case WM_NCHITTEST: {  /* the edges resize, our own title bar drags the window */
         POINT p = { x, y };
         RECT rc;
         ScreenToClient(h, &p);
         GetClientRect(h, &rc);
-        return p.y < S(TITLE_H) && p.x < rc.right - S(52) ? HTCAPTION : HTCLIENT;
+        if (!zoomed) {
+            int g = S(6), l_ = p.x < g, r_ = p.x >= rc.right - g, t_ = p.y < g, b_ = p.y >= rc.bottom - g;
+            if (t_ && l_) return HTTOPLEFT;
+            if (t_ && r_) return HTTOPRIGHT;
+            if (b_ && l_) return HTBOTTOMLEFT;
+            if (b_ && r_) return HTBOTTOMRIGHT;
+            if (l_) return HTLEFT;
+            if (r_) return HTRIGHT;
+            if (t_) return HTTOP;
+            if (b_) return HTBOTTOM;
+        }
+        return p.y < S(TITLE_H) && p.x < rc.right - S(75) ? HTCAPTION : HTCLIENT;
     }
+    case WM_NCLBUTTONDBLCLK:
+        if (w != HTCAPTION) break;
+        toggle_zoom();
+        return 0;
+    case WM_WINDOWPOSCHANGING: {  /* never smaller than what fits the settings */
+        WINDOWPOS *wp = (WINDOWPOS *)l;
+        if (!(wp->flags & SWP_NOSIZE) && !IsIconic(h)) { wp->cx = max(wp->cx, S(MIN_W)); wp->cy = max(wp->cy, S(MIN_H)); }
+        break;
+    }
+    case WM_SIZE: shape_window(h); refresh(); return 0;
     case WM_MOUSEMOVE: {
         if (dragging) { slide_to(x); return 0; }
         int id = hit(x, y);
@@ -1246,7 +1302,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM w, LPARAM l)
         DestroyIcon(logo);
         free_library();
         main_w = NULL;
-        hover = tracking = dragging = 0;
+        hover = tracking = dragging = zoomed = 0;
         SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
         return 0;
     }
@@ -1274,7 +1330,7 @@ static void open_window(void)
         RECT work;
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
         int w = S(WIN_W), h = S(WIN_H);
-        CreateWindowExW(WS_EX_APPWINDOW, L"GlyphscapeMain", L"Glyphscape", WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
+        CreateWindowExW(WS_EX_APPWINDOW, L"GlyphscapeMain", L"Glyphscape", WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX,
                         (work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2, w, h, NULL, NULL, inst, NULL);
         if (!main_w) return;
         ShowWindow(main_w, SW_SHOW);
