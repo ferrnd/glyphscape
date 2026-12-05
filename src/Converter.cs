@@ -31,11 +31,20 @@ namespace Glyphscape
     // original pixel exactly. The glyph is a brighter shade of the colour, the background a darker one.
     static class Converter
     {
-        public const string Ramp = " .:-=+*#%@";
+        // Character sets, darkest first (same presets as ASCII Video Studio).
+        public static readonly string[] SetNames = { "Classic", "Binary 01", "Blocks", "Dense" };
+        public static readonly string[] Sets =
+        {
+            " .:-=+*xoX#%@",
+            " 01",
+            " ░▒▓█",
+            " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
+        };
+
         const double Contrast = 0.6; // how much darker the background is than the glyph, before balancing
 
-        // coverage[i]: fraction (0..1) of a cell covered by Ramp[i] in the font used to draw it.
-        public static AsciiArt Convert(string path, int cols, int rows, double screenAspect, double[] coverage, bool glow)
+        // coverage[i]: fraction (0..1) of a cell covered by ramp[i] in the font used to draw it.
+        public static AsciiArt Convert(string path, int cols, int rows, double screenAspect, string ramp, double[] coverage, bool glow)
         {
             using (var src = new Bitmap(path))
             using (var small = new Bitmap(cols, rows, PixelFormat.Format32bppRgb))
@@ -85,8 +94,8 @@ namespace Glyphscape
                     int p = px[(i / cols) * stride + i % cols];
                     double r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
                     double v = Math.Max(0, Math.Min(1, (lum[i] - lo) / span));
-                    int k = (int)(v * (Ramp.Length - 1) + 0.5);
-                    art.Chars[i] = Ramp[k];
+                    int k = (int)(v * (ramp.Length - 1) + 0.5);
+                    art.Chars[i] = ramp[k];
                     double c = coverage[k], max = Math.Max(r, Math.Max(g, b));
 
                     if (!glow)
