@@ -51,7 +51,7 @@ namespace Glyphscape
                 lastY = p.Y;
             }
             int mode = Mouse;
-            double life = mode == 2 ? 1.8 : 1.1;
+            double life = mode == 2 ? 0.9 : 0.5; // seconds a trail point lasts
             trail.RemoveAll(t => time - t.Born > life);
 
             // Repel only changes when the cursor does; nothing to do for a resting cursor on a still image.
