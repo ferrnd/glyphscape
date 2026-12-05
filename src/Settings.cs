@@ -33,5 +33,11 @@ namespace Glyphscape
             get { return Get("Wallpaper", 1) != 0; }
             set { Set("Wallpaper", value ? 1 : 0); }
         }
+
+        public static bool Reactive
+        {
+            get { return Get("Reactive", 1) != 0; }
+            set { Set("Reactive", value ? 1 : 0); }
+        }
     }
 }

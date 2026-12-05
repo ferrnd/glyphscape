@@ -16,6 +16,10 @@ namespace Glyphscape
 
         readonly WndProc proc;
         readonly Random rng = new Random(Guid.NewGuid().GetHashCode());
+        readonly Sensors sensors = new Sensors();
+        readonly uint[] lit = new uint[8]; // palette brightened by the music, rebuilt per frame
+        double stepBudget, lastLevel;
+        bool reactive;
         IntPtr hwnd, memDc, bitmap, oldBitmap, font, oldFont;
         int width, height, cellH;
         Grid grid;
@@ -30,9 +34,16 @@ namespace Glyphscape
             RegisterWindowClass(ClassName, proc);
             current = Math.Max(0, Math.Min(Effects.Length - 1, Settings.Mode));
             enabled = Settings.WallpaperOn;
+            reactive = Settings.Reactive;
         }
 
         public int Current { get { return current; } }
+
+        public bool Reactive
+        {
+            get { return reactive; }
+            set { reactive = value; Settings.Reactive = value; }
+        }
 
         public bool Enabled
         {
@@ -106,6 +117,7 @@ namespace Glyphscape
         public void Dispose()
         {
             Detach();
+            sensors.Dispose();
         }
 
         // Asks Explorer to create the WorkerW layer between the wallpaper and the icons, then finds it.
@@ -150,10 +162,48 @@ namespace Glyphscape
         void Tick()
         {
             if (grid == null || DesktopHidden()) return; // nobody can see it: spend nothing
-            time += 1.0 / Fps;
-            Effects[current].Step(grid, time);
-            Render();
-            Present();
+
+            Signals s = Signals.Neutral;
+            if (reactive)
+            {
+                sensors.Sample();
+                s = sensors.Current;
+            }
+
+            // CPU load sets how many simulation steps happen per frame (some frames get none).
+            stepBudget = Math.Min(stepBudget + s.Speed, 3);
+            bool stepped = false;
+            while (stepBudget >= 1)
+            {
+                stepBudget -= 1;
+                time += 1.0 / Fps;
+                Effects[current].Step(grid, time, s);
+                stepped = true;
+            }
+
+            // Redraw only when something changed: a new step or the music fading in or out.
+            if (stepped || s.Level > 0.01 || lastLevel > 0.01)
+            {
+                Render(s.Level);
+                Present();
+            }
+            lastLevel = s.Level;
+        }
+
+        // Blends every colour toward the brightest one as the music gets louder.
+        void Brighten(uint[] palette, double level)
+        {
+            double k = Math.Min(1, level) * 0.6;
+            uint top = palette[palette.Length - 1];
+            for (int i = 0; i < palette.Length; i++)
+            {
+                uint c = palette[i];
+                int r = (int)(c & 0xFF), g = (int)((c >> 8) & 0xFF), b = (int)((c >> 16) & 0xFF);
+                r += (int)(((int)(top & 0xFF) - r) * k);
+                g += (int)(((int)((top >> 8) & 0xFF) - g) * k);
+                b += (int)(((int)((top >> 16) & 0xFF) - b) * k);
+                lit[i] = Grid.Rgb(r, g, b);
+            }
         }
 
         // True when a full-screen window (game, video, maximised app without taskbar) covers the monitor.
@@ -172,10 +222,11 @@ namespace Glyphscape
                 && r.Right >= mi.rcMonitor.Right && r.Bottom >= mi.rcMonitor.Bottom;
         }
 
-        unsafe void Render()
+        unsafe void Render(double level)
         {
             PatBlt(memDc, 0, 0, width, height, BLACKNESS);
-            uint[] palette = Effects[current].Palette;
+            Brighten(Effects[current].Palette, level);
+            uint[] palette = lit;
             int w = grid.W, h = grid.H;
             char[] chars = grid.Chars;
             byte[] colors = grid.Color;
