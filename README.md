@@ -12,21 +12,21 @@
 <p align="center">
   <img alt="Windows 7 to 11" src="https://img.shields.io/badge/Windows-7%20%E2%80%93%2011-0078D6">
   <img alt="Written in C" src="https://img.shields.io/badge/written%20in-C-555">
-  <img alt="Size" src="https://img.shields.io/badge/exe-~110%20KB-6EF0A0">
+  <img alt="Size" src="https://img.shields.io/badge/exe-~120%20KB-6EF0A0">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue">
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.png" width="760" alt="The Glyphscape window: a live preview of the ASCII wallpaper, the wallpaper library and the settings">
+  <img src="docs/screenshot.png" width="760" alt="The Glyphscape window, in a black Windows XP style: a terminal with a live preview of the ASCII wallpaper, the wallpaper library and the settings">
 </p>
 
 ## Features
 
 - **Any image becomes ASCII**: colours stay faithful to the original photo, with an optional glow
   behind each character.
-- **Your wallpaper library**: drop pictures on the window or click *Add image*; click a card to use it.
+- **Your wallpaper library**: drop pictures on the window or click *Add image*; click one to use it.
   Every image is copied into `%APPDATA%\Glyphscape\Library`, so it stays even if the original moves.
-- **Live preview** in the app: every setting you click shows up right away, motion included.
+- **Live preview** in a little terminal, in a black Windows XP style window: every setting you click shows up right away, motion included.
 - **Detail and style**: 80 to 320 columns; Classic, Binary, Blocks or Dense characters.
 - **Motion**: Still, Sway, Wave, Wobble, Breathe or Glitch.
 - **Cursor effects** on the bare desktop: *Wind* scatters letters like leaves, *Wake* leaves a soft trail
