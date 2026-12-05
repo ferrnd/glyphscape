@@ -149,8 +149,8 @@ namespace Glyphscape
             Present();
         }
 
-        // Sway: each strip of rows slides sideways on two slow overlapping waves; whatever slides
-        // off one edge comes back on the other, so no gaps appear.
+        // Sway: each strip of rows slides sideways on two slow overlapping waves; the gap it leaves
+        // at the edge is filled by stretching the edge's last column of pixels, so colours continue.
         void Sway()
         {
             time += FrameMs / 1000.0;
@@ -160,8 +160,8 @@ namespace Glyphscape
                 int dx = (int)Math.Round(amp * Math.Sin(time * 1.3 + y * 0.012)
                                        + amp * 0.5 * Math.Sin(time * 0.7 + y * 0.031));
                 BitBlt(backDc, dx, y, width, Strip, memDc, 0, y, SRCCOPY);
-                if (dx > 0) BitBlt(backDc, 0, y, dx, Strip, memDc, width - dx, y, SRCCOPY);
-                else if (dx < 0) BitBlt(backDc, width + dx, y, -dx, Strip, memDc, 0, y, SRCCOPY);
+                if (dx > 0) StretchBlt(backDc, 0, y, dx, Strip, memDc, 0, y, 1, Strip, SRCCOPY);
+                else if (dx < 0) StretchBlt(backDc, width + dx, y, -dx, Strip, memDc, width - 1, y, 1, Strip, SRCCOPY);
             }
         }
 

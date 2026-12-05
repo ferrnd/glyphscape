@@ -190,6 +190,8 @@ namespace Glyphscape
         [DllImport("gdi32")] public static extern bool DeleteObject(IntPtr obj);
         [DllImport("gdi32")] public static extern bool DeleteDC(IntPtr dc);
         [DllImport("gdi32")] public static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint rop);
+        [DllImport("gdi32")]
+        public static extern bool StretchBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int sw, int sh, uint rop);
         [DllImport("gdi32")] public static extern bool PatBlt(IntPtr dc, int x, int y, int w, int h, uint rop);
         [DllImport("gdi32")] public static extern uint SetTextColor(IntPtr dc, uint color);
         [DllImport("gdi32")] public static extern int SetBkMode(IntPtr dc, int mode);
